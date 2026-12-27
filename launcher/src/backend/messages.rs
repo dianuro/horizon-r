@@ -77,6 +77,14 @@ pub enum Msg {
     AccountProgress(String, u64, crate::account::session::Phase),
     AccountHead(String, Option<String>, Option<Vec<[u8; 4]>>, bool),
     AccountRemoved(String, u64, Result<bool, String>),
+    /// A LittleSkin login's first step finished (or failed), and the account it is meant to sign
+    /// in again (when one was targeted).
+    YggdrasilLogin(
+        Result<crate::account::YggdrasilSignIn, String>,
+        Option<crate::account::Account>,
+    ),
+    /// Adding a LittleSkin or offline account finished (or failed).
+    AccountAdded(Result<crate::account::Account, String>),
     JarConsent {
         jars: Vec<horizon_platform::mod_package::manifest::JarRef>,
         reply: std::sync::mpsc::Sender<bool>,

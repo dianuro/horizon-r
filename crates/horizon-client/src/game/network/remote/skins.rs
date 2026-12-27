@@ -294,9 +294,12 @@ impl Game<'_> {
             // was verified against the profile-property keys, not presence.
             let skin = {
                 let mut downloads = self.skin_downloads.borrow_mut();
-                horizon_client::skins::lookup(textures, uuid != local, |kind, url| {
-                    downloads.state(kind, url)
-                })
+                horizon_client::skins::lookup(
+                    textures,
+                    uuid != local
+                        && horizon_client::auth::current().is_some_and(|s| s.is_microsoft()),
+                    |kind, url| downloads.state(kind, url),
+                )
             };
             // The set resolves whole or not at all: only a resolved set's
             // cape applies, and a set naming no skin leaves the body to the

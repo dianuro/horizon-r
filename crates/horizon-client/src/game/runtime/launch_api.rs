@@ -3,7 +3,7 @@
 //! Update it with: `HORIZON_WRITE_DOCS=1 cargo test -p horizon-client --lib launch_api`.
 
 /// The Launch API's version (docs/api/stability.md): an addition makes the next patch.
-pub const VERSION: &str = "0.1.1";
+pub const VERSION: &str = "0.1.2";
 
 /// One option of the contract: its name, its value's placeholder (none for a flag), what it does.
 pub struct LaunchOption {
@@ -197,6 +197,7 @@ fn reply_value(horizon: &str) -> serde_json::Value {
         "exit_codes": EXIT_CODES.iter().map(|(code, _)| code).collect::<Vec<_>>(),
         "crash_report_line": horizon_client::crash::SAVED_LINE,
         "content": content(),
+        "session": { "user_types": ["msa", "yggdrasil"] },
     })
 }
 

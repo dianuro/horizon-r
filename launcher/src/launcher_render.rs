@@ -56,6 +56,10 @@ impl Render for Launcher {
         self.github.note_focus(window);
         self.args_focused = self.args_focus.is_focused(window);
         self.proxy_focused = self.proxy_focus.is_focused(window);
+        self.account_form.server_focused = self.account_form.server_focus.is_focused(window);
+        self.account_form.username_focused = self.account_form.username_focus.is_focused(window);
+        self.account_form.password_focused = self.account_form.password_focus.is_focused(window);
+        self.account_form.offline_focused = self.account_form.offline_focus.is_focused(window);
         self.cert_focused = self.cert_focus.is_focused(window);
         self.settings_query_focused = self.settings_query_focus.is_focused(window);
         let size = window.viewport_size();

@@ -13,6 +13,7 @@
 //! The Azure app (client ID) is Horizon's own and is configuration: `HORIZON_MSA_CLIENT_ID` at
 //! build time, or at run time to override it. Without one, sign-in says it is not configured.
 pub mod session;
+pub mod yggdrasil;
 
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -810,17 +811,38 @@ fn owns_game(ep: &Endpoints, token: &str) -> Result<bool, ServiceError> {
         }))
 }
 
+/// Where an account came from: Microsoft (Mojang services), an offline name, or a
+/// Yggdrasil-compatible service such as LittleSkin.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Provider {
+    #[default]
+    Microsoft,
+    Offline,
+    Yggdrasil,
+}
+
 /// A Minecraft profile, as the launcher shows and remembers it (no secrets).
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Account {
     /// The profile UUID without dashes.
     pub uuid: String,
     pub name: String,
-    /// The active skin's URL (textures.minecraft.net) and model ("classic" or "slim").
+    /// The active skin's URL (textures.minecraft.net, or a Yggdrasil skin domain) and model
+    /// ("classic" or "slim").
     #[serde(default)]
     pub skin: Option<(String, String)>,
     #[serde(default)]
     pub cape: Option<String>,
+    /// Accounts saved before providers existed are Microsoft accounts.
+    #[serde(default)]
+    pub provider: Provider,
+    /// The Yggdrasil API root (no trailing slash), for [`Provider::Yggdrasil`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auth_server: Option<String>,
+    /// The Yggdrasil root's `skinDomains`: which hosts its texture URLs may use.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skin_domains: Vec<String>,
 }
 
 /// The profile; none when the account has none (it doesn't own the game, or never made one).
@@ -865,6 +887,9 @@ fn profile(ep: &Endpoints, token: &str) -> Result<Option<Account>, ServiceError>
             ))
         }),
         cape: active("capes").and_then(|c| str_field(&c, "url")),
+        provider: Provider::Microsoft,
+        auth_server: None,
+        skin_domains: Vec::new(),
     }))
 }
 
@@ -895,6 +920,39 @@ impl std::fmt::Debug for Secrets {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("Secrets(<hidden>)")
     }
+}
+
+/// A Yggdrasil account's secrets, kept apart from the Microsoft item so old launchers and the
+/// Microsoft sign-in code never try to read them as one. The password is never stored.
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+pub struct YggdrasilSecrets {
+    access_token: String,
+    client_token: String,
+    /// The API root the tokens belong to. Kept beside the token so editing accounts.json cannot
+    /// make the launcher send them to another server.
+    auth_server: String,
+    #[serde(default)]
+    sign_in_required: bool,
+}
+impl std::fmt::Debug for YggdrasilSecrets {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("YggdrasilSecrets(<hidden>)")
+    }
+}
+impl YggdrasilSecrets {
+    fn new(access_token: String, client_token: String, auth_server: String) -> Self {
+        Self {
+            access_token,
+            client_token,
+            auth_server,
+            sign_in_required: false,
+        }
+    }
+}
+
+/// The keychain item of a Yggdrasil account. Microsoft items keep their bare UUID.
+pub(crate) fn yggdrasil_key(uuid: &str) -> String {
+    format!("yggdrasil:{uuid}")
 }
 
 /// From Microsoft tokens to a ready account: Xbox, XSTS, Minecraft, ownership, profile.
@@ -2271,7 +2329,14 @@ pub fn no_keychain(accounts: &[Account]) -> Option<String> {
 fn this_run_only(store: &dyn SecretStore, accounts: &[Account]) -> Option<String> {
     let names: Vec<&str> = accounts
         .iter()
-        .filter(|a| !store.keeps(&a.uuid))
+        .filter(|a| a.provider != Provider::Offline)
+        .filter(|a| {
+            let key = match a.provider {
+                Provider::Yggdrasil => yggdrasil_key(&a.uuid),
+                Provider::Microsoft | Provider::Offline => a.uuid.clone(),
+            };
+            !store.keeps(&key)
+        })
         .map(|a| a.name.as_str())
         .collect();
     let said = crate::i18n::tr(MACOS_LAUNCHER_UNVERIFIED);
@@ -2712,6 +2777,12 @@ pub struct Accounts {
     old_offline: Vec<String>,
 }
 
+/// The offline player-name rule (`StringUtil.isValidPlayerName`): 1 to 16 visible ASCII
+/// characters with no spaces.
+pub fn valid_offline_name(name: &str) -> bool {
+    !name.is_empty() && name.len() <= 16 && name.chars().all(|c| c > ' ' && c < '\u{7f}')
+}
+
 /// The secrets an account keeps in `store`, if it still has them there.
 fn secrets_in(store: &dyn SecretStore, uuid: &str) -> Option<Secrets> {
     store
@@ -2719,6 +2790,26 @@ fn secrets_in(store: &dyn SecretStore, uuid: &str) -> Option<Secrets> {
         .ok()
         .flatten()
         .and_then(|s| serde_json::from_str(&s).ok())
+}
+
+/// A Yggdrasil account's secrets, when the store has them and they belong to the account's
+/// API root. `None` means the account must sign in again.
+pub(super) fn read_yggdrasil(
+    store: &dyn SecretStore,
+    account: &Account,
+) -> Result<Option<YggdrasilSecrets>, String> {
+    if account.provider != Provider::Yggdrasil {
+        return Ok(None);
+    }
+    let Some(text) = store.get(&yggdrasil_key(&account.uuid))? else {
+        return Ok(None);
+    };
+    let secrets: YggdrasilSecrets = serde_json::from_str(&text)
+        .map_err(|_| "Could not read the saved sign-in. Sign in again.".to_string())?;
+    if account.auth_server.as_deref() != Some(secrets.auth_server.as_str()) {
+        return Ok(None);
+    }
+    Ok(Some(secrets))
 }
 
 impl Accounts {
@@ -2858,7 +2949,9 @@ impl Accounts {
     pub fn has_owner(&self, store: &dyn SecretStore) -> bool {
         // The selected account first: it owning the game ends the search after one account's
         // item — every account's item read can ask for the keychain (macOS, #4912).
-        let selected = self.selected();
+        let selected = self
+            .selected()
+            .filter(|a| a.provider == Provider::Microsoft);
         if let Some(account) = selected {
             if secrets_in(store, &account.uuid).is_some_and(|s| s.owns) {
                 return true;
@@ -2867,7 +2960,7 @@ impl Accounts {
         let rest: Vec<&str> = self
             .accounts
             .iter()
-            .filter(|a| Some(*a) != selected)
+            .filter(|a| a.provider == Provider::Microsoft && Some(*a) != selected)
             .map(|a| a.uuid.as_str())
             .collect();
         if rest.is_empty() {
@@ -2878,6 +2971,82 @@ impl Accounts {
         // the selected account doesn't own it.
         let mut owns = |text: &str| serde_json::from_str::<Secrets>(text).is_ok_and(|s| s.owns);
         store.any_matching(&rest, &mut owns)
+    }
+
+    /// Whether the selected account can start the game. Microsoft accounts need an owner;
+    /// offline names always can; a Yggdrasil account needs its saved token, which Play checks
+    /// with its service.
+    pub fn can_play(&self, store: &dyn SecretStore) -> bool {
+        match self.selected() {
+            Some(a) if a.provider == Provider::Offline => true,
+            Some(a) if a.provider == Provider::Yggdrasil => {
+                read_yggdrasil(store, a).ok().flatten().is_some()
+            }
+            _ => self.has_owner(store),
+        }
+    }
+
+    /// Add an offline account named `name` and select it. Its UUID is vanilla's offline UUID;
+    /// no secret is stored.
+    pub fn add_offline(&mut self, name: &str) -> Result<Account, String> {
+        let name = name.trim();
+        if !valid_offline_name(name) {
+            return Err(
+                "An offline name is 1 to 16 visible ASCII characters with no spaces.".into(),
+            );
+        }
+        if self
+            .accounts
+            .iter()
+            .any(|a| a.provider == Provider::Offline && a.name.eq_ignore_ascii_case(name))
+        {
+            return Err("An offline account with that name is already in the launcher.".into());
+        }
+        let uuid = format!("{:032x}", horizon_platform::protocol::offline_uuid(name));
+        if self.accounts.iter().any(|a| a.uuid == uuid) {
+            return Err("An account with this UUID is already in the launcher.".into());
+        }
+        let account = Account {
+            uuid: uuid.clone(),
+            name: name.to_owned(),
+            skin: None,
+            cape: None,
+            provider: Provider::Offline,
+            auth_server: None,
+            skin_domains: Vec::new(),
+        };
+        self.accounts.push(account.clone());
+        self.selected = Some(uuid);
+        Ok(account)
+    }
+
+    /// Keep a Yggdrasil account and its secrets, and select it.
+    pub(super) fn keep_yggdrasil(
+        &mut self,
+        store: &dyn SecretStore,
+        account: Account,
+        secrets: &YggdrasilSecrets,
+    ) -> Result<(), String> {
+        if account.provider != Provider::Yggdrasil
+            || account.auth_server.as_deref() != Some(secrets.auth_server.as_str())
+        {
+            return Err("The LittleSkin sign-in does not match this account.".into());
+        }
+        if let Some(old) = self.accounts.iter().find(|a| a.uuid == account.uuid) {
+            if old.provider != Provider::Yggdrasil || old.auth_server != account.auth_server {
+                return Err("An account with this UUID is already in the launcher.".into());
+            }
+        }
+        store.set(
+            &yggdrasil_key(&account.uuid),
+            &serde_json::to_string(secrets).map_err(|e| e.to_string())?,
+        )?;
+        self.selected = Some(account.uuid.clone());
+        match self.accounts.iter_mut().find(|a| a.uuid == account.uuid) {
+            Some(a) => *a = account,
+            None => self.accounts.push(account),
+        }
+        Ok(())
     }
 
     /// Plays as the signed-in account `uuid`.
@@ -2917,7 +3086,23 @@ impl Accounts {
 
     /// [`Self::sign_out`]'s change to the list; the caller holds the accounts' lock.
     fn remove(&mut self, store: &dyn SecretStore, uuid: &str) -> Result<(), String> {
-        store.delete(uuid)?;
+        match self
+            .accounts
+            .iter()
+            .find(|a| a.uuid == uuid)
+            .map(|a| a.provider)
+        {
+            Some(Provider::Offline) => {}
+            Some(Provider::Yggdrasil) => {
+                if let Some(a) = self.accounts.iter().find(|a| a.uuid == uuid) {
+                    if let Ok(Some(secrets)) = read_yggdrasil(store, a) {
+                        yggdrasil::invalidate_best_effort(a, &secrets);
+                    }
+                }
+                store.delete(&yggdrasil_key(uuid))?;
+            }
+            Some(Provider::Microsoft) | None => store.delete(uuid)?,
+        }
         self.accounts.retain(|a| a.uuid != uuid);
         if self.selected.as_deref() == Some(uuid) {
             self.selected = None;
@@ -2961,9 +3146,14 @@ impl NoOwner {
 /// The owner gate's pass for one launch.
 #[derive(Debug, Default)]
 pub struct Launch {
+    /// The account that plays, for every provider (offline names have no session).
+    pub player: Option<Account>,
     /// The selected account and its renewed session; none when its sign-in couldn't be renewed
     /// now (`offline` says why).
     pub session: Option<(Account, Secrets)>,
+    /// A Yggdrasil account's session: kept beside the Microsoft one so the Microsoft paths stay
+    /// untouched.
+    pub yggdrasil_session: Option<(Account, YggdrasilSecrets)>,
     /// Why the selected account plays without its session this time.
     pub offline: Option<String>,
     /// An account the services said owns the game just now, the selected one first: who the
@@ -3067,8 +3257,27 @@ fn launch_inner(
     fresh: bool,
 ) -> Result<Launch, NoOwner> {
     let selected = accounts.selected.clone();
+    let selected_account = selected
+        .as_ref()
+        .and_then(|uuid| accounts.accounts.iter().find(|a| &a.uuid == uuid))
+        .cloned();
+    if let Some(account) = selected_account
+        .as_ref()
+        .filter(|a| a.provider != Provider::Microsoft)
+    {
+        if !fresh {
+            return launch_other(account, store);
+        }
+        // Asking for a Mojang download: only a Microsoft owner authorizes it; the selected
+        // offline or Yggdrasil account does not play a part here.
+    }
+    let playing_uuid = selected_account
+        .as_ref()
+        .filter(|a| a.provider == Provider::Microsoft)
+        .map(|a| a.uuid.clone());
     let mut order = accounts.accounts.clone();
-    order.sort_by_key(|a| Some(&a.uuid) != selected.as_ref());
+    order.retain(|a| a.provider == Provider::Microsoft);
+    order.sort_by_key(|a| Some(&a.uuid) != playing_uuid.as_ref());
     let mut pass = Launch::default();
     let mut owned = false;
     let mut unreadable = None;
@@ -3076,7 +3285,7 @@ fn launch_inner(
         if owned {
             break;
         }
-        let plays = Some(&account.uuid) == selected.as_ref();
+        let plays = Some(&account.uuid) == playing_uuid.as_ref();
         let mut operation = session::lock_within(store, Some(Duration::ZERO));
         let busy = |op: &Result<_, String>| matches!(op, Err(e) if e == session::BUSY);
         let read_kept = || store.get(&account.uuid);
@@ -3169,11 +3378,59 @@ fn launch_inner(
         }
     }
     if owned {
+        if let Some(account) = selected_account.filter(|a| a.provider == Provider::Microsoft) {
+            pass.player = Some(account);
+        }
         Ok(pass)
     } else {
         Err(NoOwner {
             keyring: unreadable,
         })
+    }
+}
+
+/// The pass for the selected offline or Yggdrasil account: no Microsoft ownership is needed.
+fn launch_other(account: &Account, store: &dyn SecretStore) -> Result<Launch, NoOwner> {
+    match account.provider {
+        Provider::Offline => Ok(Launch {
+            player: Some(account.clone()),
+            ..Launch::default()
+        }),
+        Provider::Yggdrasil => {
+            let refreshed = yggdrasil::refresh_account_tracked(
+                store,
+                account,
+                &Accounts::path(),
+                false,
+                &|_| {},
+            );
+            let latest = Accounts::load()
+                .find(&account.uuid)
+                .cloned()
+                .unwrap_or_else(|| account.clone());
+            match refreshed.status.state {
+                session::State::Ready | session::State::Retry => {
+                    let secrets = read_yggdrasil(store, &latest).ok().flatten();
+                    match secrets {
+                        Some(secrets) => Ok(Launch {
+                            player: Some(latest.clone()),
+                            yggdrasil_session: Some((latest, secrets)),
+                            ..Launch::default()
+                        }),
+                        None => Err(NoOwner {
+                            keyring: Some(format!(
+                                "{} is no longer signed in on this computer. Sign in again.",
+                                account.name
+                            )),
+                        }),
+                    }
+                }
+                _ => Err(NoOwner {
+                    keyring: Some(refreshed.status.message),
+                }),
+            }
+        }
+        Provider::Microsoft => unreachable!("Microsoft accounts use the owner gate"),
     }
 }
 
@@ -3188,6 +3445,12 @@ pub fn launch_for_game(
 ) -> Result<Launch, NoOwner> {
     if accounts.selected().is_none() {
         accounts.selected = accounts.accounts.first().map(|a| a.uuid.clone());
+    }
+    if accounts
+        .selected()
+        .is_some_and(|a| a.provider != Provider::Microsoft)
+    {
+        return launch(ep, client_id, store, accounts);
     }
     let pass = launch(ep, client_id, store, accounts)?;
     // This pass's verdict first: a session means the services just said the
@@ -3219,12 +3482,8 @@ fn write_session_file(dir: &Path, account: &Account, secrets: &Secrets) -> Resul
     Ok(path)
 }
 
-/// Prepare a private session folder and return the file's path and contents without writing it.
-fn new_session_file(
-    dir: &Path,
-    account: &Account,
-    secrets: &Secrets,
-) -> Result<(PathBuf, String), String> {
+/// Prepare a private session folder and return a fresh session file's path.
+fn session_path(dir: &Path) -> Result<PathBuf, String> {
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     // The folder too is this user's only (the files already are).
     #[cfg(unix)]
@@ -3246,16 +3505,49 @@ fn new_session_file(
     }
     let mut name = [0u8; 12];
     getrandom::fill(&mut name).map_err(|e| e.to_string())?;
-    let path = dir.join(format!(
+    Ok(dir.join(format!(
         "session-{}.json",
         name.iter().map(|b| format!("{b:02x}")).collect::<String>()
-    ));
+    )))
+}
+
+/// Prepare a private session folder and return the file's path and contents without writing it.
+fn new_session_file(
+    dir: &Path,
+    account: &Account,
+    secrets: &Secrets,
+) -> Result<(PathBuf, String), String> {
+    let path = session_path(dir)?;
     let body = json!({
         "name": account.name,
         "uuid": account.uuid,
         "access_token": secrets.minecraft_token,
         "user_type": "msa",
         "xuid": secrets.xuid,
+    });
+    Ok((path, body.to_string()))
+}
+
+/// The session JSON for a Yggdrasil account: the game needs the token, its profile and the API
+/// root whose session service to join (never the password or the client token).
+fn new_yggdrasil_session_file(
+    dir: &Path,
+    account: &Account,
+    secrets: &YggdrasilSecrets,
+) -> Result<(PathBuf, String), String> {
+    let Some(auth_server) = account.auth_server.as_deref() else {
+        return Err("This LittleSkin account has no API server.".into());
+    };
+    if auth_server != secrets.auth_server {
+        return Err("The LittleSkin sign-in does not match this account.".into());
+    }
+    let path = session_path(dir)?;
+    let body = json!({
+        "name": account.name,
+        "uuid": account.uuid,
+        "access_token": secrets.access_token,
+        "user_type": "yggdrasil",
+        "auth_server": auth_server,
     });
     Ok((path, body.to_string()))
 }
@@ -3289,7 +3581,19 @@ fn launch_session_file(
     account: &Account,
     secrets: &Secrets,
 ) -> Result<PathBuf, String> {
-    let session = new_session_file(dir, account, secrets)?;
+    queue_session_file(new_session_file(dir, account, secrets)?)
+}
+
+/// The session file for a Yggdrasil game this launcher prepares.
+fn launch_yggdrasil_session_file(
+    dir: &Path,
+    account: &Account,
+    secrets: &YggdrasilSecrets,
+) -> Result<PathBuf, String> {
+    queue_session_file(new_yggdrasil_session_file(dir, account, secrets)?)
+}
+
+fn queue_session_file(session: (PathBuf, String)) -> Result<PathBuf, String> {
     let path = session.0.clone();
     let mut unwritten = UNWRITTEN.lock().unwrap_or_else(|e| e.into_inner());
     unwritten.push(session);
@@ -3479,11 +3783,74 @@ impl SignIn {
     }
 }
 
+/// LittleSkin's canonical Yggdrasil API root.
+pub const LITTLESKIN_ROOT: &str = yggdrasil::LITTLESKIN_ROOT;
+
+/// A LittleSkin sign-in after its password exchange, waiting for a character to be chosen.
+pub struct YggdrasilSignIn {
+    inner: yggdrasil::Login,
+}
+
+impl YggdrasilSignIn {
+    /// The account's characters, as `(UUID, name)`.
+    pub fn profiles(&self) -> Vec<(String, String)> {
+        self.inner
+            .profiles
+            .iter()
+            .map(|p| (p.id.clone(), p.name.clone()))
+            .collect()
+    }
+
+    /// The character the service selected, if it selected one.
+    pub fn selected(&self) -> Option<(String, String)> {
+        self.inner
+            .selected
+            .as_ref()
+            .map(|p| (p.id.clone(), p.name.clone()))
+    }
+
+    /// Finish as `profile` (else the service's selection, else the only character), saving the
+    /// account and its secrets.
+    pub fn finish(
+        self,
+        profile: Option<&str>,
+        expected: Option<Account>,
+        cancelled: &dyn Fn() -> bool,
+        progress: &dyn Fn(session::Phase),
+    ) -> Result<Account, String> {
+        yggdrasil::finish_login(
+            self.inner,
+            profile,
+            expected.as_ref(),
+            store(),
+            &Accounts::path(),
+            cancelled,
+            progress,
+        )
+    }
+}
+
+/// Exchange a LittleSkin account's password for a session. The password is not saved.
+pub fn start_yggdrasil_sign_in(
+    server: &str,
+    username: &str,
+    password: &str,
+    progress: &dyn Fn(session::Phase),
+) -> Result<YggdrasilSignIn, String> {
+    let client_token = yggdrasil::new_client_token();
+    yggdrasil::login(server, username, password, &client_token, progress)
+        .map(|inner| YggdrasilSignIn { inner })
+}
+
 /// What the game about to start gets from the accounts.
 #[derive(Debug, Default)]
 pub struct GameSession {
     /// The playing account's session (`--session-file`); none: offline.
     pub file: Option<PathBuf>,
+    /// An offline account's name (`--name`); none for session accounts.
+    pub name: Option<String>,
+    /// The session file is a Yggdrasil one: the game must advertise that it reads it.
+    pub yggdrasil: bool,
     /// Why the account plays offline this time, if it does.
     pub offline: Option<String>,
     /// The other accounts' sessions, for splitscreen players (`account_sessions`).
@@ -3566,9 +3933,23 @@ fn session_file(game_home: &Path, pass: Launch, env: Vec<(&'static str, String)>
         recheck: pass.recheck,
         ..GameSession::default()
     };
+    if let Some(account) = &pass.player {
+        if account.provider == Provider::Offline {
+            out.name = Some(account.name.clone());
+        }
+    }
     if let Some((account, secrets)) = pass.session {
         match launch_session_file(&game_home.join("sessions"), &account, &secrets) {
             Ok(file) => out.file = Some(file),
+            Err(e) => out.offline = Some(e),
+        }
+    }
+    if let Some((account, secrets)) = pass.yggdrasil_session {
+        match launch_yggdrasil_session_file(&game_home.join("sessions"), &account, &secrets) {
+            Ok(file) => {
+                out.file = Some(file);
+                out.yggdrasil = true;
+            }
             Err(e) => out.offline = Some(e),
         }
     }
@@ -3642,6 +4023,7 @@ fn account_sessions_until(
     let others: Vec<Account> = accounts
         .accounts
         .iter()
+        .filter(|a| a.provider == Provider::Microsoft)
         .filter(|a| Some(&a.uuid) != accounts.selected.as_ref())
         .cloned()
         .collect();
@@ -3751,6 +4133,15 @@ fn java_player_with(
     store: &dyn SecretStore,
     accounts: &mut Accounts,
 ) -> Result<crate::java_launch::Player, String> {
+    if accounts
+        .selected()
+        .is_some_and(|a| a.provider != Provider::Microsoft)
+    {
+        return Err(
+            "Java instances need a Microsoft account. Use a Horizon instance for offline or LittleSkin accounts."
+                .into(),
+        );
+    }
     let pass = launch(ep, client_id, store, accounts).map_err(|e| e.to_string())?;
     let kept = || {
         let order = accounts.selected().into_iter().chain(&accounts.accounts);

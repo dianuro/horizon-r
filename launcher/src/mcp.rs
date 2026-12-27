@@ -55,8 +55,8 @@ fn session_tools() -> Value {
         { "name": "server_log", "description": "The most recent lines of the server's console.",
           "inputSchema": { "type": "object", "properties": { "lines": { "type": "integer", "minimum": 1, "maximum": 2000, "description": "How many lines (default 50)." } } } },
         { "name": "server_stop", "description": "Stop the server started with server cleanly (it saves the world), killing it if it does not stop within 30 seconds.", "inputSchema": none },
-        { "name": "account_list", "description": "The Microsoft accounts signed in to the launcher (names and UUIDs, never tokens), which one the game plays as (none = the first), and how a sign-in started with account_sign_in is going. CLI: horizon-launcher account list", "inputSchema": none },
-        { "name": "account_sign_in", "description": "Start signing in a Microsoft account: returns a link and a code the player enters in their browser. The sign-in finishes in the background; check it with account_list. Only when the player asks to sign in. CLI: horizon-launcher account sign-in", "inputSchema": none },
+        { "name": "account_list", "description": "The accounts signed in to the launcher (Microsoft, LittleSkin and offline; names, UUIDs, providers, never tokens), which one the game plays as (none = the first), and how a sign-in started with account_sign_in is going. CLI: horizon-launcher account list", "inputSchema": none },
+        { "name": "account_sign_in", "description": "Start signing in a Microsoft account: returns a link and a code the player enters in their browser. The sign-in finishes in the background; check it with account_list. LittleSkin and offline accounts are added with the CLI or the window, never through a password in MCP. Only when the player asks to sign in. CLI: horizon-launcher account sign-in", "inputSchema": none },
     ])
 }
 
@@ -282,17 +282,25 @@ impl Session {
                     SignInState::Done(Err(e)) => json!({ "state": "failed", "error": e }),
                 });
                 let store = account::store();
-                let uuids: Vec<String> = accounts.accounts.iter().map(|a| a.uuid.clone()).collect();
-                let statuses = account::session::statuses(store, &uuids);
+                let statuses =
+                    account::session::statuses_for_accounts(store, &accounts.accounts);
+                let can_play = accounts.can_play(store);
                 Ok(serde_json::to_string_pretty(&json!({
-                    "accounts": accounts.accounts.iter().zip(statuses).map(|(a, status)| json!({ "name": a.name, "uuid": a.uuid, "authentication": status })).collect::<Vec<_>>(),
+                    "accounts": accounts.accounts.iter().zip(statuses).map(|(a, status)| json!({
+                        "name": a.name,
+                        "uuid": a.uuid,
+                        "provider": format!("{:?}", a.provider).to_ascii_lowercase(),
+                        "auth_server": a.auth_server,
+                        "can_play": can_play,
+                        "authentication": status
+                    })).collect::<Vec<_>>(),
                     "plays_as": accounts.selected().map(|a| a.name.clone()),
                     "sign_in_configured": account::client_id().is_some(),
                     // Sign-ins outlast the launcher: in the keychain, or in the secrets file
                     // where it refused them (`secrets_file`: the file holds a sign-in).
                     "keychain": account::no_keychain(&accounts.accounts).is_none(),
                     "secrets_file": account::in_secrets_file(),
-                    // Play needs an account that owns the game (the owner gate).
+                    // A Microsoft account that owns the game: needed to download Mojang's files.
                     "owner": accounts.has_owner(store),
                     "sign_in": sign_in,
                 }))

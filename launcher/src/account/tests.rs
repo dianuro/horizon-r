@@ -275,6 +275,9 @@ fn the_whole_chain() {
                 "slim".into()
             )),
             cape: Some("http://textures.minecraft.net/texture/cape2".into()),
+            provider: Default::default(),
+            auth_server: None,
+            skin_domains: Vec::new(),
         }
     );
     assert_eq!(secrets.minecraft_token, "mc-token");
@@ -353,6 +356,9 @@ fn notch() -> Account {
         name: "Notch".into(),
         skin: None,
         cape: None,
+        provider: Default::default(),
+        auth_server: None,
+        skin_domains: Vec::new(),
     }
 }
 
@@ -458,6 +464,9 @@ fn a_partner_whose_renewed_token_wont_save_is_said_so() {
         name: "Cal".into(),
         skin: None,
         cape: None,
+        provider: Default::default(),
+        auth_server: None,
+        skin_domains: Vec::new(),
     };
     let expired = Secrets {
         minecraft_expires_at: 0,
@@ -549,6 +558,9 @@ fn splitscreen_gets_the_other_accounts_that_still_hold() {
         name: name.into(),
         skin: None,
         cape: None,
+        provider: Default::default(),
+        auth_server: None,
+        skin_domains: Vec::new(),
     };
     let expired = Secrets {
         minecraft_expires_at: 0,
@@ -629,6 +641,9 @@ fn splitscreen_never_hands_over_an_account_sent_back_to_sign_in() {
         name: "Eve".into(),
         skin: None,
         cape: None,
+        provider: Default::default(),
+        auth_server: None,
+        skin_domains: Vec::new(),
     };
     accounts.add(&store, eve, &refused).unwrap();
     accounts.selected = Some(UUID.into());
@@ -820,6 +835,9 @@ fn any_owner_opens_the_gate_and_the_one_who_plays_brings_the_session() {
         name: "Alex".into(),
         skin: None,
         cape: None,
+        provider: Default::default(),
+        auth_server: None,
+        skin_domains: Vec::new(),
     });
     accounts.selected = Some("other".into());
     let pass = launch(&ep, Some("test-client"), &store, &mut accounts).unwrap();
@@ -869,6 +887,9 @@ fn the_game_plays_only_as_an_account_that_owns_it() {
         name: "Alex".into(),
         skin: None,
         cape: None,
+        provider: Default::default(),
+        auth_server: None,
+        skin_domains: Vec::new(),
     });
     accounts.play_as("other").unwrap();
     let refused = launch_for_game(&ep, Some("test-client"), &store, &mut accounts).unwrap_err();
@@ -924,6 +945,9 @@ fn the_owner_gate_trusts_this_launch_when_the_save_fails() {
         name: "Alex".into(),
         skin: None,
         cape: None,
+        provider: Default::default(),
+        auth_server: None,
+        skin_domains: Vec::new(),
     });
     let refusing = Refusing(store);
     let refused = launch_for_game(&ep, Some("test-client"), &refusing, &mut accounts).unwrap_err();
@@ -1057,6 +1081,9 @@ fn accounts_keep_secrets_in_the_store_only() {
         name: "Notch".into(),
         skin: None,
         cape: None,
+        provider: Default::default(),
+        auth_server: None,
+        skin_domains: Vec::new(),
     };
     let secrets = Secrets {
         refresh_token: "r".into(),
@@ -1507,6 +1534,9 @@ fn has_owner_asks_the_selected_account_first() {
                 name: "Other".into(),
                 skin: None,
                 cape: None,
+                provider: Default::default(),
+                auth_server: None,
+                skin_domains: Vec::new(),
             },
             &secrets("x-token", false),
         )
@@ -1537,6 +1567,9 @@ fn has_owner_asks_later_accounts_lazily() {
             name: uuid.into(),
             skin: None,
             cape: None,
+            provider: Default::default(),
+            auth_server: None,
+            skin_domains: Vec::new(),
         });
     }
     accounts.selected = Some("a".into());
@@ -1750,6 +1783,9 @@ fn session_files_are_private_and_complete() {
         name: "Notch".into(),
         skin: None,
         cape: None,
+        provider: Default::default(),
+        auth_server: None,
+        skin_domains: Vec::new(),
     };
     let secrets = Secrets {
         refresh_token: "r".into(),
@@ -1805,6 +1841,9 @@ fn play_as_picks_a_signed_in_account() {
             name: "Ludo".into(),
             skin: None,
             cape: None,
+            provider: Default::default(),
+            auth_server: None,
+            skin_domains: Vec::new(),
         }],
         ..Accounts::default()
     };
@@ -2151,6 +2190,9 @@ fn statuses_and_has_owner_read_many_accounts_from_the_file() {
             name: (*uuid).to_uppercase(),
             skin: None,
             cape: None,
+            provider: Default::default(),
+            auth_server: None,
+            skin_domains: Vec::new(),
         });
     }
     accounts.selected = Some("c".into());
@@ -3774,6 +3816,9 @@ fn a_launch_as_another_account_leaves_the_selected_one() {
         name: "Alex".into(),
         skin: None,
         cape: None,
+        provider: Default::default(),
+        auth_server: None,
+        skin_domains: Vec::new(),
     });
     // This launch plays as Alex: it is Alex who is told to sign in again (Notch owning the game
     // doesn't let Alex play), and Notch is still the one `account select` picked.
@@ -3819,6 +3864,9 @@ fn splitscreen_stops_renewing_other_accounts_once_out_of_time() {
         name: "Cal".into(),
         skin: None,
         cape: None,
+        provider: Default::default(),
+        auth_server: None,
+        skin_domains: Vec::new(),
     };
     accounts.add(&store, cal, &expired).unwrap();
     accounts.selected = Some(UUID.into());
@@ -3894,6 +3942,9 @@ fn a_launch_saving_late_keeps_sign_ins_and_outs_made_meanwhile() {
         name: name.into(),
         skin: None,
         cape: None,
+        provider: Default::default(),
+        auth_server: None,
+        skin_domains: Vec::new(),
     };
     let mut before = signed_in(&store, &secrets("mc-token", true));
     before.accounts.push(other("gone", "Leaving"));
@@ -4634,6 +4685,9 @@ fn unexpired_token_returning_401_is_refreshed_and_retried() {
         name: "Notch".into(),
         skin: None,
         cape: None,
+        provider: Default::default(),
+        auth_server: None,
+        skin_domains: Vec::new(),
     };
     let secrets = Secrets {
         refresh_token: "ms-refresh-1".into(),
@@ -4659,4 +4713,108 @@ fn unexpired_token_returning_401_is_refreshed_and_retried() {
             .count(),
         2
     );
+}
+
+#[test]
+fn offline_accounts_use_the_vanilla_uuid_and_keep_no_secret() {
+    let mut accounts = Accounts::default();
+    let account = accounts.add_offline("Alex").unwrap();
+    // MD5("OfflinePlayer:Alex") with the version-3/variant bits, from an independent vector.
+    assert_eq!(account.uuid, "36532b5ec4423dbba24cc7e55d0f979a");
+    assert_eq!(account.provider, Provider::Offline);
+    assert_eq!(accounts.selected.as_deref(), Some(account.uuid.as_str()));
+    let store = MemoryStore::default();
+    assert_eq!(store.get(&account.uuid).unwrap(), None);
+    assert!(accounts.can_play(&store));
+    assert!(accounts.add_offline("alex").is_err());
+    assert!(accounts.add_offline("has space").is_err());
+    assert!(accounts.add_offline("").is_err());
+}
+
+#[test]
+fn accounts_saved_before_providers_are_microsoft_accounts() {
+    let file = std::env::temp_dir().join(format!(
+        "horizon-accounts-provider-{}.json",
+        std::process::id()
+    ));
+    std::fs::write(
+        &file,
+        r#"{"accounts":[{"uuid":"069a79f444e94726a5befca90e38aaf5","name":"Notch"}],"selected":null}"#,
+    )
+    .unwrap();
+    let accounts = Accounts::load_from(&file);
+    assert_eq!(accounts.accounts.len(), 1);
+    assert_eq!(accounts.accounts[0].provider, Provider::Microsoft);
+    let _ = std::fs::remove_file(&file);
+}
+
+#[test]
+fn yggdrasil_secrets_are_hidden_and_tied_to_their_server() {
+    let account = Account {
+        uuid: "abcdef0123456789abcdef0123456789".into(),
+        name: "Alex".into(),
+        skin: None,
+        cape: None,
+        provider: Provider::Yggdrasil,
+        auth_server: Some("https://little.example/api/yggdrasil".into()),
+        skin_domains: vec!["little.example".into()],
+    };
+    let secrets = YggdrasilSecrets::new(
+        "access-token".into(),
+        "client-token".into(),
+        "https://little.example/api/yggdrasil".into(),
+    );
+    assert!(!format!("{secrets:?}").contains("access-token"));
+    let store = MemoryStore::default();
+    let mut accounts = Accounts::default();
+    accounts
+        .keep_yggdrasil(&store, account.clone(), &secrets)
+        .unwrap();
+    assert!(read_yggdrasil(&store, &account).unwrap().is_some());
+    let mut other = account.clone();
+    other.auth_server = Some("https://other.example/api/yggdrasil".into());
+    assert!(read_yggdrasil(&store, &other).unwrap().is_none());
+}
+
+#[test]
+fn yggdrasil_session_files_carry_the_api_root_not_the_client_token() {
+    let dir = std::env::temp_dir().join(format!(
+        "horizon-yggdrasil-session-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    let account = Account {
+        uuid: "abcdef0123456789abcdef0123456789".into(),
+        name: "Alex".into(),
+        skin: None,
+        cape: None,
+        provider: Provider::Yggdrasil,
+        auth_server: Some("https://little.example/api/yggdrasil".into()),
+        skin_domains: vec!["little.example".into()],
+    };
+    let secrets = YggdrasilSecrets::new(
+        "access-token".into(),
+        "client-token".into(),
+        "https://little.example/api/yggdrasil".into(),
+    );
+    let (path, body) = new_yggdrasil_session_file(&dir, &account, &secrets).unwrap();
+    let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["name"], "Alex");
+    assert_eq!(v["uuid"], account.uuid);
+    assert_eq!(v["access_token"], "access-token");
+    assert_eq!(v["user_type"], "yggdrasil");
+    assert_eq!(v["auth_server"], "https://little.example/api/yggdrasil");
+    assert!(!body.contains("client-token"));
+    assert!(path.starts_with(&dir));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn yggdrasil_status_is_ready_with_a_token_and_sign_in_required_without() {
+    let status = session::Status::from_yggdrasil(None);
+    assert_eq!(status.state, session::State::SignInRequired);
+    let secrets = YggdrasilSecrets::new("a".into(), "c".into(), "https://little.example".into());
+    let status = session::Status::from_yggdrasil(Some(&secrets));
+    assert_eq!(status.state, session::State::Ready);
+    assert!(status.expires_at.is_none());
 }

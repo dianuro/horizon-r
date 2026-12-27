@@ -551,8 +551,11 @@ struct Launcher {
     /// The toast last drawn (`glass_toast`), by its number.
     toast_seen: Option<u64>,
     root_focus: FocusHandle,
-    /// Microsoft accounts (accounts.json), the sign-in under way and what it last showed.
+    /// Microsoft, LittleSkin and offline accounts (accounts.json), the sign-in under way and
+    /// what it last showed.
     accounts: Accounts,
+    /// The LittleSkin/offline account form in Settings.
+    account_form: glass_account::AccountForm,
     auth_status: HashMap<String, account::session::Status>,
     auth_progress: HashMap<String, account::session::Phase>,
     profile_heads: profile_heads::Heads,
@@ -1241,6 +1244,9 @@ mod tests {
             name: "TestAccount".into(),
             skin: None,
             cape: None,
+            provider: Default::default(),
+            auth_server: None,
+            skin_domains: Vec::new(),
         }));
         assert!(sign_in_change(&mut shown, SignInState::Starting).is_some());
         assert!(sign_in_change(&mut shown, SignInState::Starting).is_none());

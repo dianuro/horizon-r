@@ -1027,7 +1027,7 @@ impl Launcher {
         std::thread::spawn(move || {
             let store = account::store();
             let _ = tx.send(Msg::Keychain(account::no_keychain(&accounts.accounts)));
-            let _ = tx.send(Msg::Owner(accounts.has_owner(store)));
+            let _ = tx.send(Msg::Owner(accounts.can_play(store)));
         });
     }
 
@@ -1061,24 +1061,29 @@ impl Launcher {
         let tx = self.tx.clone();
         std::thread::spawn(move || {
             let store = account::store();
-            let uuids: Vec<String> = jobs.iter().map(|(a, _)| a.uuid.clone()).collect();
+            let accounts: Vec<account::Account> = jobs.iter().map(|(a, _)| a.clone()).collect();
             let generations: HashMap<String, u64> = jobs
                 .iter()
                 .map(|(a, generation)| (a.uuid.clone(), *generation))
                 .collect();
             for (account, generation) in &jobs {
-                let _ = tx.send(Msg::AccountProgress(
-                    account.uuid.clone(),
-                    *generation,
-                    account::session::Phase::Keychain,
-                ));
+                if account.provider != account::Provider::Offline {
+                    let _ = tx.send(Msg::AccountProgress(
+                        account.uuid.clone(),
+                        *generation,
+                        account::session::Phase::Keychain,
+                    ));
+                }
             }
-            let statuses =
-                account::session::statuses_with_progress(store, &uuids, &|uuid, phase| {
+            let statuses = account::session::statuses_for_accounts_with_progress(
+                store,
+                &accounts,
+                &|uuid, phase| {
                     if let Some(&generation) = generations.get(uuid) {
                         let _ = tx.send(Msg::AccountProgress(uuid.to_string(), generation, phase));
                     }
-                });
+                },
+            );
             let now = account::session::now_secs();
             for ((account, generation), status) in jobs.into_iter().zip(statuses) {
                 if renew_due && account::session::renew_ahead(&status, now) {
@@ -1158,11 +1163,14 @@ impl Launcher {
             };
             let message = match account::session::recheck_with_progress_tracked(&uuid, &progress) {
                 Ok(refreshed) => account_status_message(uuid.clone(), generation, refreshed, false),
-                Err(_) => Msg::AccountStatus(
-                    uuid.clone(),
-                    generation,
-                    account::session::status(account::store(), &uuid),
-                ),
+                Err(_) => {
+                    let status = Accounts::load()
+                        .find(&uuid)
+                        .cloned()
+                        .map(|a| account::session::status_for_account(account::store(), &a))
+                        .unwrap_or_else(|| account::session::status(account::store(), &uuid));
+                    Msg::AccountStatus(uuid.clone(), generation, status)
+                }
             };
             let _ = tx.send(message);
         });
@@ -1219,7 +1227,7 @@ impl Launcher {
                 let _ = tx.send(Msg::AccountRemoved(
                     uuid,
                     generation,
-                    Ok(Accounts::load().has_owner(account::store())),
+                    Ok(Accounts::load().can_play(account::store())),
                 ));
             }
         });
@@ -1230,9 +1238,19 @@ impl Launcher {
         self.begin_sign_in(None);
     }
 
-    pub(crate) fn re_sign_in(&mut self, uuid: &str) {
+    pub(crate) fn re_sign_in(&mut self, uuid: &str, cx: &mut Context<Self>) {
         if let Some(account) = self.accounts.find(uuid).cloned() {
-            self.begin_sign_in(Some(account));
+            match account.provider {
+                account::Provider::Microsoft => self.begin_sign_in(Some(account)),
+                account::Provider::Yggdrasil => {
+                    self.open_account_form(
+                        crate::glass_account::AccountFormMode::Yggdrasil,
+                        Some(account),
+                        cx,
+                    );
+                }
+                account::Provider::Offline => {}
+            }
         }
     }
 

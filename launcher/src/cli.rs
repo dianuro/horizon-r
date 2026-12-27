@@ -123,13 +123,31 @@ enum ServersCmd {
 enum AccountCmd {
     /// The signed-in accounts and which one plays
     List,
-    /// Sign in with a Microsoft account in your browser (device code). Play needs one that owns
-    /// Minecraft: Java Edition
+    /// Sign in with a Microsoft account in your browser (device code), or add an offline or
+    /// LittleSkin account
     SignIn {
-        /// Sign this account (name or UUID) in again: another Microsoft account is refused and
-        /// who plays stays the same
+        /// Sign this account (name or UUID) in again: another account is refused and who plays
+        /// stays the same
         #[arg(long = "for")]
         target: Option<String>,
+        /// Add an offline account with this name (default: Microsoft sign-in)
+        #[arg(long, conflicts_with = "yggdrasil")]
+        offline: Option<String>,
+        /// Sign in with a LittleSkin or other Yggdrasil account
+        #[arg(long, conflicts_with = "offline")]
+        yggdrasil: bool,
+        /// The Yggdrasil API root (default: LittleSkin)
+        #[arg(long, requires = "yggdrasil")]
+        server: Option<String>,
+        /// LittleSkin account: an email or a character name
+        #[arg(long, requires = "yggdrasil")]
+        username: Option<String>,
+        /// The character's UUID, when the LittleSkin account has more than one
+        #[arg(long, requires = "yggdrasil")]
+        profile: Option<String>,
+        /// Read the password from standard input instead of a hidden terminal prompt
+        #[arg(long, requires = "yggdrasil")]
+        password_stdin: bool,
     },
     /// Renew an account's session now, even when its access token is still fresh
     Refresh { who: String },
@@ -2227,16 +2245,18 @@ fn account_command(action: AccountCmd, as_json: bool) -> Result<(), String> {
     };
     match action {
         AccountCmd::List => {
-            let uuids: Vec<String> = accounts.accounts.iter().map(|a| a.uuid.clone()).collect();
-            let store = (!uuids.is_empty()).then(account::store);
+            let store = (!accounts.accounts.is_empty()).then(account::store);
             let statuses = store
-                .map(|store| account::session::statuses(store, &uuids))
+                .map(|store| account::session::statuses_for_accounts(store, &accounts.accounts))
                 .unwrap_or_default();
             if as_json {
                 json(serde_json::json!({
                     "accounts": accounts.accounts.iter().zip(statuses).map(|(a, status)| serde_json::json!({
                         "name": a.name, "uuid": a.uuid,
+                        "provider": format!("{:?}", a.provider).to_ascii_lowercase(),
+                        "auth_server": a.auth_server,
                         "selected": accounts.selected.as_ref() == Some(&a.uuid),
+                        "can_play": accounts.can_play(account::store()),
                         "authentication": status,
                     })).collect::<Vec<_>>(),
                     "sign_in_configured": account::client_id().is_some(),
@@ -2244,8 +2264,8 @@ fn account_command(action: AccountCmd, as_json: bool) -> Result<(), String> {
                 }));
             } else if accounts.accounts.is_empty() {
                 println!(
-                    "No Microsoft account signed in. Play needs one that owns Minecraft: Java \
-                     Edition: horizon-launcher account sign-in"
+                    "No account signed in. Sign in with Microsoft or LittleSkin, or add an \
+                     offline account: horizon-launcher account sign-in"
                 );
             } else {
                 for (a, status) in accounts.accounts.iter().zip(statuses) {
@@ -2259,7 +2279,13 @@ fn account_command(action: AccountCmd, as_json: bool) -> Result<(), String> {
                         account::session::State::Retry => format!(": {}", status.message),
                         _ => String::new(),
                     };
-                    println!("{mark} {}  {}  {}{why}", a.name, a.uuid, status.label());
+                    println!(
+                        "{mark} {}  {}  [{}]  {}{why}",
+                        a.name,
+                        a.uuid,
+                        provider_label(a.provider),
+                        status.label()
+                    );
                 }
                 if !accounts.has_owner(store.expect("accounts were listed")) {
                     println!(
@@ -2275,13 +2301,58 @@ fn account_command(action: AccountCmd, as_json: bool) -> Result<(), String> {
                 account::session::refresh(&who)?.after_this_process(account::take_unsaved());
             if as_json {
                 json(serde_json::to_value(&status).map_err(|e| e.to_string())?);
-            } else if status.state != account::session::State::Ready {
+            } else if !matches!(
+                status.state,
+                account::session::State::Ready | account::session::State::Offline
+            ) {
                 return Err(format!("{}: {}", status.label(), status.message));
             } else {
                 println!("{}: {}", status.label(), status.message);
             }
         }
-        AccountCmd::SignIn { target: Some(who) } => {
+        AccountCmd::SignIn {
+            target: Some(who),
+            offline,
+            yggdrasil: _,
+            server: _,
+            username: _,
+            profile: _,
+            password_stdin: _,
+        } if offline.is_some() => {
+            return Err("--offline adds a new account; it cannot be used with --for.".into());
+        }
+        AccountCmd::SignIn {
+            target,
+            offline: _,
+            yggdrasil: _,
+            server: _,
+            username: _,
+            profile: _,
+            password_stdin: _,
+        } if target.is_some()
+            && accounts
+                .find(target.as_deref().unwrap_or_default())
+                .is_some_and(|a| a.provider != account::Provider::Microsoft) =>
+        {
+            yggdrasil_command(
+                account::LITTLESKIN_ROOT,
+                None,
+                None,
+                false,
+                Some(find(&accounts, target.as_deref().unwrap_or_default())?),
+                as_json,
+            )?;
+            return Ok(());
+        }
+        AccountCmd::SignIn {
+            target: Some(who),
+            offline: _,
+            yggdrasil: _,
+            server: _,
+            username: _,
+            profile: _,
+            password_stdin: _,
+        } => {
             let a = find(&accounts, &who)?;
             let sign_in = account::SignIn::start_for(a.clone());
             let mut shown = false;
@@ -2313,7 +2384,54 @@ fn account_command(action: AccountCmd, as_json: bool) -> Result<(), String> {
                 println!("Signed in as {} again.", signed_in.name);
             }
         }
-        AccountCmd::SignIn { target: None } => {
+        AccountCmd::SignIn {
+            target: None,
+            offline: Some(name),
+            yggdrasil: _,
+            server: _,
+            username: _,
+            profile: _,
+            password_stdin: _,
+        } => {
+            let account = accounts.add_offline(&name)?;
+            accounts.save()?;
+            if as_json {
+                json(serde_json::json!({
+                    "name": account.name,
+                    "uuid": account.uuid,
+                    "provider": "offline",
+                }));
+            } else {
+                println!("Added offline account {}.", account.name);
+            }
+        }
+        AccountCmd::SignIn {
+            target: None,
+            offline: None,
+            yggdrasil: true,
+            server,
+            username,
+            profile,
+            password_stdin,
+        } => {
+            yggdrasil_command(
+                server.as_deref().unwrap_or(account::LITTLESKIN_ROOT),
+                username.as_deref(),
+                profile.as_deref(),
+                password_stdin,
+                None,
+                as_json,
+            )?;
+        }
+        AccountCmd::SignIn {
+            target: None,
+            offline: None,
+            yggdrasil: false,
+            server: _,
+            username: _,
+            profile: _,
+            password_stdin: _,
+        } => {
             // Through `SignIn` like the targeted path: it reloads the accounts
             // under the account lock when the browser approves, so accounts
             // signed in/out or selected meanwhile (GUI, another CLI) survive.
@@ -2351,6 +2469,155 @@ fn account_command(action: AccountCmd, as_json: bool) -> Result<(), String> {
     }
     Ok(())
 }
+/// A provider's name in CLI output.
+fn provider_label(provider: account::Provider) -> &'static str {
+    match provider {
+        account::Provider::Microsoft => "Microsoft",
+        account::Provider::Offline => "Offline",
+        account::Provider::Yggdrasil => "LittleSkin",
+    }
+}
+
+/// Add a LittleSkin account (or sign an existing one in again) from the CLI. The password is
+/// read from standard input with `--password-stdin` or asked for without echo.
+fn yggdrasil_command(
+    server: &str,
+    username: Option<&str>,
+    profile: Option<&str>,
+    password_stdin: bool,
+    target: Option<account::Account>,
+    as_json: bool,
+) -> Result<(), String> {
+    use std::io::Read as _;
+    if let Some(target) = target.as_ref() {
+        if target.provider == account::Provider::Offline {
+            return Err("Offline accounts need no sign-in. Remove the account and add it again to change its name.".into());
+        }
+    }
+    let server = target
+        .as_ref()
+        .and_then(|a| a.auth_server.as_deref())
+        .unwrap_or(server);
+    let username = username
+        .or_else(|| target.as_ref().map(|a| a.name.as_str()))
+        .ok_or("Pass --username with the LittleSkin email or character name.")?;
+    let password = if password_stdin {
+        let mut text = String::new();
+        std::io::stdin()
+            .read_to_string(&mut text)
+            .map_err(|e| e.to_string())?;
+        text.trim_end_matches(['\r', '\n']).to_owned()
+    } else {
+        read_password("LittleSkin password: ")?
+    };
+    if password.is_empty() {
+        return Err("Enter the LittleSkin password.".into());
+    }
+    let sign_in = account::start_yggdrasil_sign_in(server, username, &password, &|_| {})?;
+    let profiles = sign_in.profiles();
+    let choice = match profile {
+        Some(id) => id.to_owned(),
+        None if target.is_some() => target.as_ref().map(|a| a.uuid.clone()).unwrap(),
+        None => match sign_in.selected() {
+            Some((id, _)) => id,
+            None if profiles.len() == 1 => profiles[0].0.clone(),
+            None => {
+                let could = profiles
+                    .iter()
+                    .map(|(id, name)| format!("{name} ({id})"))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                return Err(format!(
+                    "This LittleSkin account has several characters; pass --profile with one of: {could}"
+                ));
+            }
+        },
+    };
+    let account = sign_in.finish(Some(&choice), target, &|| false, &|_| {})?;
+    kept_after_exit(&account)?;
+    if as_json {
+        json(serde_json::json!({
+            "name": account.name,
+            "uuid": account.uuid,
+            "provider": "yggdrasil",
+            "auth_server": account.auth_server,
+        }));
+    } else {
+        println!("Signed in as {} (LittleSkin).", account.name);
+    }
+    Ok(())
+}
+
+/// Read a secret from the terminal without echoing it. A non-terminal stdin needs
+/// `--password-stdin`.
+fn read_password(prompt: &str) -> Result<String, String> {
+    use std::io::{IsTerminal as _, Write as _};
+    if !std::io::stdin().is_terminal() {
+        return Err("Pass --password-stdin when standard input is not a terminal.".into());
+    }
+    eprint!("{prompt}");
+    std::io::stderr().flush().ok();
+    let line = read_hidden_line()?;
+    println!();
+    let password = line.trim_end_matches(['\r', '\n']).to_owned();
+    if password.is_empty() {
+        return Err("Enter the LittleSkin password.".into());
+    }
+    Ok(password)
+}
+
+#[cfg(unix)]
+fn read_hidden_line() -> Result<String, String> {
+    use std::os::unix::io::AsRawFd as _;
+    let mut stdin = std::io::stdin();
+    let fd = stdin.as_raw_fd();
+    // Safety: `term` is initialized by tcgetattr when that succeeds, and restored with the same
+    // descriptor after the read. A terminal that isn't one simply reads normally.
+    let mut term: libc::termios = unsafe { std::mem::zeroed() };
+    let termios = unsafe { libc::tcgetattr(fd, &mut term) } == 0;
+    if termios {
+        let mut quiet = term;
+        quiet.c_lflag &= !libc::ECHO;
+        unsafe { libc::tcsetattr(fd, libc::TCSANOW, &quiet) };
+    }
+    let mut line = String::new();
+    let result = stdin.read_line(&mut line);
+    if termios {
+        unsafe { libc::tcsetattr(fd, libc::TCSANOW, &term) };
+    }
+    result.map_err(|e| e.to_string())?;
+    Ok(line)
+}
+
+#[cfg(windows)]
+fn read_hidden_line() -> Result<String, String> {
+    use windows_sys::Win32::System::Console::{
+        GetConsoleMode, GetStdHandle, SetConsoleMode, ENABLE_ECHO_INPUT, STD_INPUT_HANDLE,
+    };
+    let handle = unsafe { GetStdHandle(STD_INPUT_HANDLE) };
+    let mut mode: u32 = 0;
+    let console = unsafe { GetConsoleMode(handle, &mut mode) } != 0;
+    if console {
+        unsafe { SetConsoleMode(handle, mode & !ENABLE_ECHO_INPUT) };
+    }
+    let mut line = String::new();
+    let result = std::io::stdin().read_line(&mut line);
+    if console {
+        unsafe { SetConsoleMode(handle, mode) };
+    }
+    result.map_err(|e| e.to_string())?;
+    Ok(line)
+}
+
+#[cfg(not(any(unix, windows)))]
+fn read_hidden_line() -> Result<String, String> {
+    let mut line = String::new();
+    std::io::stdin()
+        .read_line(&mut line)
+        .map_err(|e| e.to_string())?;
+    Ok(line)
+}
+
 /// What a bug report says first when a newer launcher is out (#18631).
 fn old_launcher_note() -> Option<String> {
     use horizon_launcher::bug_report;

@@ -136,6 +136,12 @@ impl Launcher {
                 Msg::AccountRefreshed(uuid, generation, status) => {
                     self.apply_account_status(uuid, generation, status, true);
                 }
+                Msg::YggdrasilLogin(result, target) => {
+                    self.on_yggdrasil_login(result, target, cx);
+                }
+                Msg::AccountAdded(result) => {
+                    self.on_account_added(result, cx);
+                }
                 Msg::AccountRemoved(uuid, generation, result) => {
                     if self.auth_busy.get(&uuid) != Some(&generation) {
                         continue;

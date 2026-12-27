@@ -14,6 +14,7 @@ pub enum Phase {
     Microsoft,
     Xbox,
     Minecraft,
+    Yggdrasil,
     Ownership,
     Profile,
     Saving,
@@ -28,6 +29,7 @@ impl Phase {
             Self::Microsoft => "Renewing Microsoft sign-in…",
             Self::Xbox => "Signing in to Xbox Live…",
             Self::Minecraft => "Getting Minecraft session…",
+            Self::Yggdrasil => "Signing in to LittleSkin…",
             Self::Ownership => "Checking Minecraft ownership…",
             Self::Profile => "Loading Minecraft profile…",
             Self::Saving => "Saving sign-in…",
@@ -44,6 +46,7 @@ pub enum State {
     SignInRequired,
     Retry,
     OwnershipRequired,
+    Offline,
 }
 
 /// Safe to show or serialize: contains no credential or secret-store contents.
@@ -64,6 +67,7 @@ impl Status {
             State::SignInRequired => "Sign in again",
             State::Retry => "Could not check sign-in",
             State::OwnershipRequired => "Minecraft account needs attention",
+            State::Offline => "Offline account",
         }
     }
 
@@ -114,6 +118,32 @@ impl Status {
             _ => status.label().into(),
         };
         status
+    }
+
+    /// An offline account: ready for local and offline-mode worlds, with no sign-in.
+    pub(super) fn offline() -> Self {
+        Self {
+            state: State::Offline,
+            expires_at: None,
+            message: "Offline account".into(),
+        }
+    }
+
+    /// A Yggdrasil account's status, from its saved tokens (no network).
+    pub(super) fn from_yggdrasil(secrets: Option<&YggdrasilSecrets>) -> Self {
+        let state = match secrets {
+            None => State::SignInRequired,
+            Some(s) if s.sign_in_required => State::SignInRequired,
+            Some(_) => State::Ready,
+        };
+        Self {
+            state,
+            expires_at: None,
+            message: match state {
+                State::SignInRequired => "Sign in to LittleSkin again.".into(),
+                _ => "Ready for LittleSkin online play".into(),
+            },
+        }
     }
 }
 
@@ -250,6 +280,120 @@ fn status_within(
     result.unwrap_or_else(|e| Status::failed(&e))
 }
 
+/// [`status`] for one account of any provider: offline accounts read nothing, Yggdrasil
+/// accounts read their own keychain item, Microsoft accounts keep their item.
+pub fn status_for_account(store: &dyn SecretStore, account: &Account) -> Status {
+    status_for_account_within(store, account, &|_| {}, Some(STATUS_WAIT))
+}
+
+/// [`status_for_account`] for the launcher's status workers.
+pub fn status_for_account_with_progress(
+    store: &dyn SecretStore,
+    account: &Account,
+    progress: &dyn Fn(Phase),
+) -> Status {
+    status_for_account_within(store, account, progress, None)
+}
+
+fn status_for_account_within(
+    store: &dyn SecretStore,
+    account: &Account,
+    progress: &dyn Fn(Phase),
+    within: Option<Duration>,
+) -> Status {
+    if account.provider == Provider::Offline {
+        return Status::offline();
+    }
+    let result = (|| {
+        progress(Phase::Queued);
+        let _operation = lock_within(store, within)?;
+        progress(Phase::Keychain);
+        match account.provider {
+            Provider::Microsoft => Ok(Status::from_secrets(read(store, &account.uuid)?.as_ref())),
+            Provider::Yggdrasil => {
+                let secrets = read_yggdrasil(store, account)?;
+                Ok(Status::from_yggdrasil(secrets.as_ref()))
+            }
+            Provider::Offline => Ok(Status::offline()),
+        }
+    })();
+    result.unwrap_or_else(|e| Status::failed(&e))
+}
+
+/// [`status_for_account`] for several accounts, reading one snapshot where the store can and
+/// keeping the account order.
+pub fn statuses_for_accounts(store: &dyn SecretStore, accounts: &[Account]) -> Vec<Status> {
+    statuses_for_accounts_within(store, accounts, &|_, _| {}, Some(STATUS_WAIT))
+}
+
+/// [`statuses_for_accounts`] for the launcher's status workers.
+pub fn statuses_for_accounts_with_progress(
+    store: &dyn SecretStore,
+    accounts: &[Account],
+    progress: &dyn Fn(&str, Phase),
+) -> Vec<Status> {
+    statuses_for_accounts_within(store, accounts, progress, None)
+}
+
+fn statuses_for_accounts_within(
+    store: &dyn SecretStore,
+    accounts: &[Account],
+    progress: &dyn Fn(&str, Phase),
+    within: Option<Duration>,
+) -> Vec<Status> {
+    if accounts.is_empty() {
+        return Vec::new();
+    }
+    let result = (|| {
+        for account in accounts {
+            progress(&account.uuid, Phase::Queued);
+        }
+        let _operation = lock_within(store, within)?;
+        for account in accounts {
+            progress(&account.uuid, Phase::Keychain);
+        }
+        let keys: Vec<String> = accounts
+            .iter()
+            .map(|a| match a.provider {
+                Provider::Offline => String::new(),
+                Provider::Microsoft => a.uuid.clone(),
+                Provider::Yggdrasil => yggdrasil_key(&a.uuid),
+            })
+            .collect();
+        let key_refs: Vec<&str> = keys.iter().map(String::as_str).collect();
+        let found = store.get_many(&key_refs);
+        Ok::<_, String>(
+            accounts
+                .iter()
+                .zip(found)
+                .map(|(account, found)| match account.provider {
+                    Provider::Offline => Status::offline(),
+                    Provider::Microsoft => match parse_secret(found) {
+                        Ok(secrets) => Status::from_secrets(secrets.as_ref()),
+                        Err(e) => Status::failed(&e),
+                    },
+                    Provider::Yggdrasil => match found {
+                        Ok(None) => Status::from_yggdrasil(None),
+                        Ok(Some(text)) => match serde_json::from_str::<YggdrasilSecrets>(&text) {
+                            Ok(secrets)
+                                if account.auth_server.as_deref()
+                                    == Some(secrets.auth_server.as_str()) =>
+                            {
+                                Status::from_yggdrasil(Some(&secrets))
+                            }
+                            _ => Status::from_yggdrasil(None),
+                        },
+                        Err(_) => {
+                            Status::failed("Could not read the keychain. Unlock it and retry.")
+                        }
+                    },
+                })
+                .collect(),
+        )
+    })();
+    result.unwrap_or_else(|e| accounts.iter().map(|_| Status::failed(&e)).collect())
+}
+
 /// [`status`] for several accounts from one snapshot where the store can, under one account
 /// operation lock. Results are in the order of `uuids`.
 pub fn statuses(store: &dyn SecretStore, uuids: &[String]) -> Vec<Status> {
@@ -314,7 +458,7 @@ pub fn renew_ahead(status: &Status, now: u64) -> bool {
         State::Ready | State::NeedsRefresh | State::Retry => {
             status.expires_at.is_some_and(|at| at <= now + RENEW_AHEAD)
         }
-        State::SignInRequired | State::OwnershipRequired => false,
+        State::SignInRequired | State::OwnershipRequired | State::Offline => false,
     }
 }
 
@@ -349,7 +493,7 @@ pub fn recheck_with_progress_tracked(
         .find(who)
         .cloned()
         .ok_or("That account isn't signed in.")?;
-    Ok(refresh_account_tracked(
+    Ok(refresh_account_any_tracked(
         &Endpoints::live(),
         client_id().as_deref(),
         store(),
@@ -379,7 +523,7 @@ pub fn refresh_with_progress_tracked(
         .find(who)
         .cloned()
         .ok_or("That account isn't signed in.")?;
-    Ok(refresh_account_tracked(
+    Ok(refresh_account_any_tracked(
         &Endpoints::live(),
         client_id().as_deref(),
         store(),
@@ -399,6 +543,30 @@ pub(super) fn refresh_with(
     accounts: &Path,
 ) -> Status {
     refresh_account(ep, client_id, store, account, accounts, true, &|_| {})
+}
+
+/// Renew `account` using the service its provider uses.
+fn refresh_account_any_tracked(
+    ep: &Endpoints,
+    client_id: Option<&str>,
+    store: &dyn SecretStore,
+    account: &Account,
+    accounts: &Path,
+    renew: bool,
+    progress: &dyn Fn(Phase),
+) -> Refreshed {
+    match account.provider {
+        Provider::Microsoft => {
+            refresh_account_tracked(ep, client_id, store, account, accounts, renew, progress)
+        }
+        Provider::Offline => Refreshed {
+            status: Status::offline(),
+            profile_changed: false,
+        },
+        Provider::Yggdrasil => {
+            yggdrasil::refresh_account_tracked(store, account, accounts, renew, progress)
+        }
+    }
 }
 
 /// `accounts`: the accounts.json a renewed name or skin is saved to (`Accounts::path()`).

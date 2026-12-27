@@ -88,8 +88,14 @@ pub fn client_leaving_unsaved(
     let mut recheck = None;
     if let Some(session) = session {
         recheck = session.recheck;
+        if session.yggdrasil {
+            crate::developer_offline::require_yggdrasil_session(tag)?;
+        }
         if let Some(file) = session.file {
             cmd.arg("--session-file").arg(file);
+        }
+        if let Some(name) = session.name {
+            cmd.arg("--name").arg(name);
         }
         cmd.envs(session.env);
         if let Some(e) = session.offline {

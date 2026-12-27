@@ -2608,15 +2608,19 @@ impl Remote {
     /// The profile-property keys to verify against now: the settled set, or
     /// empty while pending or missing (which verifies nothing).
     pub(super) fn property_keys(&self) -> Vec<RsaPublicKey> {
-        self.settled_property_keys().unwrap_or_default()
+        let mut keys = self.settled_property_keys().unwrap_or_default();
+        keys.extend(horizon_client::auth::yggdrasil_property_keys());
+        keys
     }
     /// Verifies each stored `textures` property once the services' keys
     /// have settled, so a property that arrived while they were pending
     /// counts signed only when a property key truly vouches for it.
     pub(super) fn settle_skin_signatures(&mut self) {
-        let Some(keys) = self.settled_property_keys() else {
+        let mut keys = self.settled_property_keys().unwrap_or_default();
+        keys.extend(horizon_client::auth::yggdrasil_property_keys());
+        if keys.is_empty() {
             return;
-        };
+        }
         for stored in self
             .skin_textures
             .values_mut()

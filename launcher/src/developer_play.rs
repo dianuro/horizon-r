@@ -52,6 +52,8 @@ pub(crate) fn command(
     };
     if let Some(account::GameSession {
         file,
+        name,
+        yggdrasil,
         offline,
         env,
         recheck,
@@ -59,8 +61,14 @@ pub(crate) fn command(
     {
         found.owner = Some(true);
         found.recheck = recheck;
+        if yggdrasil {
+            horizon_launcher::developer_offline::require_yggdrasil_session(&tag)?;
+        }
         if let Some(file) = file {
             cmd.arg("--session-file").arg(file);
+        }
+        if let Some(name) = name {
+            cmd.arg("--name").arg(name);
         }
         cmd.envs(env);
         // Still play, offline, and say why.

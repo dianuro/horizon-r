@@ -98,7 +98,7 @@ pub(super) struct Failure {
 
 /// The discovery document's `player` service endpoint.
 pub(super) fn session() -> Option<Arc<AuthSession>> {
-    auth::current().filter(|s| !s.expired())
+    auth::current().filter(|s| s.is_microsoft() && !s.expired())
 }
 
 pub(super) fn url(name: &str) -> Option<String> {

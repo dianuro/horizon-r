@@ -4823,6 +4823,11 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
         let Some(session) = crate::auth::current() else {
             return;
         };
+        // A Yggdrasil account has no Mojang account properties; asking Mojang would also send
+        // that account's token nowhere (this path has no bearer) but the answer has no meaning.
+        if !session.is_microsoft() {
+            return;
+        }
         if !ACCOUNT_FETCH_STARTED.swap(true, Ordering::Relaxed) {
             let session = session.clone();
             let spawned = std::thread::Builder::new()

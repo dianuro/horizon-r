@@ -99,6 +99,32 @@ fn https_texture(url: &str) -> Option<String> {
         .then(|| format!("https://textures.minecraft.net/texture/{hash}"))
 }
 
+/// A Yggdrasil texture URL, when it is HTTPS and its host is in the account's `skinDomains`.
+fn https_yggdrasil_texture(url: &str, domains: &[String]) -> Option<String> {
+    let url = url.trim();
+    let (scheme, rest) = url.split_once("://")?;
+    if scheme != "https" || rest.is_empty() || rest.chars().any(|c| c.is_whitespace() || c == '@') {
+        return None;
+    }
+    let host = rest
+        .split('/')
+        .next()?
+        .rsplit_once(':')
+        .map_or_else(|| rest.split('/').next().unwrap_or_default(), |(h, _)| h)
+        .to_ascii_lowercase();
+    let allowed = domains.iter().any(|domain| {
+        let domain = domain.trim().to_ascii_lowercase();
+        if let Some(suffix) = domain.strip_prefix('.') {
+            host.len() > suffix.len()
+                && host.ends_with(suffix)
+                && host.as_bytes()[host.len() - suffix.len() - 1] == b'.'
+        } else {
+            host == domain
+        }
+    });
+    allowed.then(|| url.to_owned())
+}
+
 /// The whole skin PNG `profile_face` kept for `url` in `cache`, if it fetched it.
 pub fn cached_skin(url: &str, cache: &Path) -> Option<Vec<u8>> {
     use sha1::{Digest, Sha1};
@@ -202,15 +228,22 @@ fn profile_face_with(
     use sha1::{Digest, Sha1};
     // An account saved without its skin (signed in before skins were kept, or its profile
     // answered without one) asks Mojang's session server, which needs no token.
-    let url = account
-        .skin
-        .as_ref()
-        .map(|(url, _)| url.clone())
-        .or_else(|| session_skin(&account.uuid, cache, fetch));
+    let url = account.skin.as_ref().map(|(url, _)| url.clone()).or_else(|| {
+        (account.provider == crate::account::Provider::Microsoft)
+            .then(|| session_skin(&account.uuid, cache, fetch))
+            .flatten()
+    });
     if let Some(url) = &url {
         // Public Minecraft texture URLs only, fetched over https whatever scheme the session
-        // server answered with; never send credentials to a skin host.
-        if let Some(url) = https_texture(url) {
+        // server answered with; Yggdrasil URLs must be HTTPS on the API root's skin domains.
+        let url = match account.provider {
+            crate::account::Provider::Microsoft => https_texture(url),
+            crate::account::Provider::Yggdrasil => {
+                https_yggdrasil_texture(url, &account.skin_domains)
+            }
+            crate::account::Provider::Offline => None,
+        };
+        if let Some(url) = url {
             let file = cache.join(format!("{:x}.png", Sha1::digest(url.as_bytes())));
             if let Some(face) = std::fs::read(&file)
                 .ok()
@@ -318,6 +351,9 @@ mod tests {
                 "classic".into(),
             )),
             cape: None,
+            provider: Default::default(),
+            auth_server: None,
+            skin_domains: Vec::new(),
         };
         let calls = std::cell::Cell::new(0);
         let fetch = |_: &str| {
@@ -386,6 +422,9 @@ mod tests {
             uuid: uuid.into(),
             skin: None,
             cape: None,
+            provider: Default::default(),
+            auth_server: None,
+            skin_domains: Vec::new(),
         };
         // No default skins in `resources`: the face can only be the session's skin.
         let none = dir.join("no-resources");
@@ -436,6 +475,9 @@ mod tests {
                 "classic".into(),
             )),
             cape: None,
+            provider: Default::default(),
+            auth_server: None,
+            skin_domains: Vec::new(),
         };
         let fetch = |url: &str| {
             assert_eq!(url, "https://textures.minecraft.net/texture/abc123");
@@ -474,6 +516,9 @@ mod tests {
                 "classic".into(),
             )),
             cape: None,
+            provider: Default::default(),
+            auth_server: None,
+            skin_domains: Vec::new(),
         };
         let head = profile_face_with(&account, &dir.join("cache"), &dir, &|_| None).unwrap();
         assert_eq!(head[0], [3, 5, 7, 255]);

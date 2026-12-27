@@ -137,7 +137,7 @@ pub const TEXTURE_URIS: [&str; 2] = [
 /// without asking it; another environment (`HORIZON_API_DISCOVERY`) is asked
 /// once per game, and keeps [`TEXTURE_URIS`] when its document lists none or
 /// can't be fetched.
-pub fn texture_uris() -> &'static [String] {
+fn base_texture_uris() -> &'static [String] {
     static URIS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
     URIS.get_or_init(|| {
         crate::auth::discovery_overridden()
@@ -146,6 +146,54 @@ pub fn texture_uris() -> &'static [String] {
             .and_then(|doc| discovery_texture_uris(&doc))
             .unwrap_or_else(|| TEXTURE_URIS.map(str::to_owned).to_vec())
     })
+}
+
+/// The texture allowlist with the extra hosts Yggdrasil services bring. `rendered` keeps the
+/// leaked slice so the hot unpack paths return a plain static slice; adding hosts resets it.
+struct TextureUriState {
+    extra: Vec<String>,
+    rendered: Option<&'static [String]>,
+}
+static TEXTURE_URI_STATE: std::sync::OnceLock<std::sync::Mutex<TextureUriState>> =
+    std::sync::OnceLock::new();
+fn texture_uri_state() -> &'static std::sync::Mutex<TextureUriState> {
+    TEXTURE_URI_STATE.get_or_init(|| {
+        std::sync::Mutex::new(TextureUriState {
+            extra: Vec::new(),
+            rendered: None,
+        })
+    })
+}
+
+/// Add texture URL prefixes (from an Yggdrasil service's `skinDomains`).
+pub fn add_texture_uris(uris: impl IntoIterator<Item = String>) {
+    let mut state = texture_uri_state()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let mut changed = false;
+    for uri in uris {
+        if !state.extra.contains(&uri) {
+            state.extra.push(uri);
+            changed = true;
+        }
+    }
+    if changed {
+        state.rendered = None;
+    }
+}
+
+pub fn texture_uris() -> &'static [String] {
+    let mut state = texture_uri_state()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    if let Some(rendered) = state.rendered {
+        return rendered;
+    }
+    let mut all = base_texture_uris().to_vec();
+    all.extend(state.extra.iter().cloned());
+    let rendered: &'static [String] = Box::leak(all.into_boxed_slice());
+    state.rendered = Some(rendered);
+    rendered
 }
 
 /// The `profiles` / `getTexture` endpoint's `validUris` in a discovery

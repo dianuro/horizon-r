@@ -47,12 +47,18 @@ struct EmoteOut {
     kept: Arc<std::sync::Mutex<horizon_cosmetics::account::Kept>>,
 }
 
+/// The account cosmetics may use: a Microsoft session only. Yggdrasil and offline accounts
+/// have no Horizon cosmetics identity.
+fn cosmetics_session() -> Option<std::sync::Arc<horizon_client::auth::AuthSession>> {
+    horizon_client::auth::current().filter(|s| s.is_microsoft())
+}
+
 /// Tells the service the player plays `emote` (`None`: stopped).
 fn send_emote(
     kept: &std::sync::Mutex<horizon_cosmetics::account::Kept>,
     emote: Option<&str>,
 ) -> Result<(), String> {
-    let Some(session) = horizon_client::auth::current() else {
+    let Some(session) = cosmetics_session() else {
         return Ok(());
     };
     let mut kept = kept
@@ -71,7 +77,7 @@ fn send_emote(
 fn load_owned_emotes(
     kept: &std::sync::Mutex<horizon_cosmetics::account::Kept>,
 ) -> Result<Vec<horizon_cosmetics::account::OwnedEmote>, String> {
-    let Some(session) = horizon_client::auth::current() else {
+    let Some(session) = cosmetics_session() else {
         return Ok(Vec::new());
     };
     let service = http();
@@ -114,7 +120,7 @@ fn account() -> Option<(
     String,
     std::path::PathBuf,
 )> {
-    let session = horizon_client::auth::current()?;
+    let session = cosmetics_session()?;
     let uuid = format!("{:032x}", session.uuid);
     Some((session, uuid, std::env::current_dir().ok()?))
 }
@@ -195,7 +201,7 @@ impl AccountSync {
 /// Tells the service whether the signed-in account may be shown as a Horizon player (listed: it
 /// plays now). An offline account has nothing to send.
 fn send_listed(listed: bool) -> Result<(), String> {
-    let Some(session) = horizon_client::auth::current() else {
+    let Some(session) = cosmetics_session() else {
         return Ok(());
     };
     horizon_cosmetics::account::set_listed(
@@ -646,7 +652,7 @@ impl Seat {
     fn uuid_of(&self, m: &PlayerModel) -> Option<u128> {
         match m.kind {
             Kind::Own => own_uuid(m.uuid, self.solo, self.settings.solo, || {
-                horizon_client::auth::current().map(|s| s.uuid)
+                cosmetics_session().map(|s| s.uuid)
             }),
             Kind::Mannequin if self.local => Some(u128::from(m.id)),
             Kind::Player => m.uuid,
@@ -912,7 +918,7 @@ impl Game<'_> {
         let e = &mut self.cosmetics.emotes;
         if self.cosmetics.local
             || !enabled()
-            || horizon_client::auth::current().is_none()
+            || cosmetics_session().is_none()
             || e.loading.is_some()
             || e.loaded.is_some_and(|at| at.elapsed() < AGAIN)
         {

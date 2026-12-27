@@ -297,6 +297,7 @@ impl Launcher {
             palette_leaving: None,
             toast_seen: None,
             accounts: Accounts::load(),
+            account_form: glass_account::AccountForm::new(cx),
             auth_status: HashMap::new(),
             auth_progress: HashMap::new(),
             profile_heads: profile_heads::Heads::default(),

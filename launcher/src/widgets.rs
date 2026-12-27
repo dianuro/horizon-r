@@ -713,6 +713,7 @@ pub(crate) fn account_status_line(
             Some(State::NeedsRefresh | State::Retry) => ("reload", t.warn),
             Some(State::SignInRequired) => ("user", t.danger),
             Some(State::OwnershipRequired) => ("info-box", t.danger),
+            Some(State::Offline) => ("user", t.muted),
             None => ("info-box", t.muted),
         };
         (

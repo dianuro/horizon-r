@@ -14,21 +14,62 @@ pub const DEFAULT_DISCOVERY: &str = "https://discovery.minecraftservices.com/min
 /// A session file older than this is refused: it can't be replayed later.
 const MAX_SESSION_FILE_AGE: Duration = Duration::from_secs(120);
 
-/// A signed-in account (vanilla's User with type msa).
+/// Where a signed-in account's session service is: Mojang's Microsoft services, or a
+/// Yggdrasil-compatible API root (LittleSkin and others).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Provider {
+    Microsoft,
+    Yggdrasil { auth_server: String },
+}
+
+/// A signed-in account (vanilla's User with type msa, or a Yggdrasil profile).
 pub struct AuthSession {
     pub name: String,
     pub uuid: u128,
     pub xuid: Option<String>,
     access_token: String,
+    provider: Provider,
 }
 impl std::fmt::Debug for AuthSession {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("AuthSession")
             .field("name", &self.name)
             .field("uuid", &horizon_protocol::crypto::uuid_string(self.uuid))
+            .field("provider", &self.provider)
             .field("access_token", &"<hidden>")
             .finish()
     }
+}
+
+/// Check and normalize a Yggdrasil API root from a session file: an HTTPS URL (HTTP only for
+/// a loopback development server), no credentials, query, fragment or trailing slash.
+fn valid_yggdrasil_server(text: &str) -> Result<String, &'static str> {
+    let text = text.trim().trim_end_matches('/');
+    let Some((scheme, rest)) = text.split_once("://") else {
+        return Err("the session's auth_server is not a URL");
+    };
+    if scheme != "https" && scheme != "http" {
+        return Err("the session's auth_server is not HTTPS");
+    }
+    let host = rest.split('/').next().unwrap_or_default();
+    if host.is_empty()
+        || rest.is_empty()
+        || rest
+            .chars()
+            .any(|c| matches!(c, '?' | '#' | '@') || c.is_whitespace())
+    {
+        return Err("the session's auth_server is not a valid URL");
+    }
+    if scheme == "http" {
+        let name = host
+            .rsplit_once(':')
+            .map_or(host, |(h, _)| h)
+            .trim_matches(['[', ']']);
+        if !(name.eq_ignore_ascii_case("localhost") || name == "127.0.0.1" || name == "::1") {
+            return Err("the session's auth_server is not HTTPS");
+        }
+    }
+    Ok(text.to_owned())
 }
 
 /// A UUID with or without dashes.
@@ -47,7 +88,27 @@ impl AuthSession {
             uuid,
             xuid: None,
             access_token: access_token.to_owned(),
+            provider: Provider::Microsoft,
         }
+    }
+
+    /// Whether this is a Microsoft (Mojang services) account. Code that talks to Mojang's
+    /// account services must check this: a Yggdrasil token must never be sent there.
+    pub fn is_microsoft(&self) -> bool {
+        self.provider == Provider::Microsoft
+    }
+
+    /// The Yggdrasil API root, when this is a Yggdrasil account.
+    pub fn auth_server(&self) -> Option<&str> {
+        match &self.provider {
+            Provider::Microsoft => None,
+            Provider::Yggdrasil { auth_server } => Some(auth_server),
+        }
+    }
+
+    /// This account's provider, for tests and provider-aware operations.
+    pub fn provider(&self) -> &Provider {
+        &self.provider
     }
 
     pub fn access_token(&self) -> &str {
@@ -68,14 +129,23 @@ impl AuthSession {
         let access_token = field("access_token")
             .filter(|t| !t.is_empty())
             .ok_or("the session has no access token")?;
-        if field("user_type").is_some_and(|t| t != "msa") {
-            return Err("the session is not a Microsoft account session".into());
-        }
+        let provider = match field("user_type") {
+            None | Some("msa") => Provider::Microsoft,
+            Some("yggdrasil") => {
+                let auth_server = field("auth_server")
+                    .map(valid_yggdrasil_server)
+                    .transpose()?
+                    .ok_or("the Yggdrasil session has no auth_server")?;
+                Provider::Yggdrasil { auth_server }
+            }
+            Some(_) => return Err("the session is not a supported account session".into()),
+        };
         Ok(Self {
             name: name.to_owned(),
             uuid,
             xuid: field("xuid").map(str::to_owned),
             access_token: access_token.to_owned(),
+            provider,
         })
     }
     /// Read the session file the launcher wrote and delete it at once. It
@@ -127,6 +197,13 @@ static CURRENT: OnceLock<Arc<AuthSession>> = OnceLock::new();
 
 /// The account this game was started with (set once at start).
 pub fn set_current(session: AuthSession) {
+    if let Some(root) = session.auth_server().map(str::to_owned) {
+        let _ = std::thread::Builder::new()
+            .name("Yggdrasil metadata".into())
+            .spawn(move || {
+                let _ = yggdrasil_meta(&root);
+            });
+    }
     let _ = CURRENT.set(Arc::new(session));
 }
 pub fn current() -> Option<Arc<AuthSession>> {
@@ -321,10 +398,15 @@ pub fn warm_session() {
         .name("Session connect".into())
         .spawn(|| {
             // Outside the lock: a discovery that fails must not hold the join up too.
-            let Some(url) = discovery()
-                .ok()
-                .and_then(|doc| endpoint(&doc, "session", "join"))
-            else {
+            let Some(url) = current().and_then(|session| {
+                if let Some(root) = session.auth_server() {
+                    Some(format!("{root}/sessionserver/session/minecraft/join"))
+                } else {
+                    discovery()
+                        .ok()
+                        .and_then(|doc| endpoint(&doc, "session", "join"))
+                }
+            }) else {
                 return;
             };
             // One warm-up at a time is enough.
@@ -383,6 +465,9 @@ pub fn endpoint(doc: &serde_json::Value, service: &str, name: &str) -> Option<St
 /// to no actions, as vanilla does. Blocks: call it off the main thread.
 pub fn fetch_account_status(session: &AuthSession) -> crate::ban_notice::AccountStatus {
     use crate::ban_notice::{AccountStatus, parse_profile_actions, parse_properties};
+    if !session.is_microsoft() {
+        return AccountStatus::default();
+    }
     let Ok(doc) = discovery() else {
         return AccountStatus::default();
     };
@@ -414,6 +499,89 @@ pub fn fetch_account_status(session: &AuthSession) -> crate::ban_notice::Account
         properties,
         actions,
     }
+}
+
+/// What a Yggdrasil API root's metadata gives: which hosts its textures may come from and
+/// the RSA key that signs its `textures` properties.
+struct YggdrasilMeta {
+    keys: Vec<horizon_protocol::rsa::RsaPublicKey>,
+}
+
+static YGG_META: OnceLock<Mutex<std::collections::HashMap<String, Arc<YggdrasilMeta>>>> =
+    OnceLock::new();
+
+fn ygg_meta_map() -> &'static Mutex<std::collections::HashMap<String, Arc<YggdrasilMeta>>> {
+    YGG_META.get_or_init(|| Mutex::new(std::collections::HashMap::new()))
+}
+
+fn meta_public_key(pem: &str) -> Option<horizon_protocol::rsa::RsaPublicKey> {
+    let body: String = pem
+        .lines()
+        .filter(|line| !line.starts_with("-----"))
+        .flat_map(|line| line.chars().filter(|c| !c.is_whitespace()))
+        .collect();
+    let der = crate::skins::base64_decode(&body)?;
+    horizon_protocol::rsa::RsaPublicKey::from_der(&der).ok()
+}
+
+/// Fetch (once) the API root's metadata and remember its skin domains in the client's texture
+/// allowlist. Blocks: call off the main thread (startup and join paths already do).
+fn yggdrasil_meta(root: &str) -> Option<Arc<YggdrasilMeta>> {
+    if let Some(meta) = ygg_meta_map()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(root)
+        .cloned()
+    {
+        return Some(meta);
+    }
+    let doc: serde_json::Value = agent()
+        .get(root)
+        .call()
+        .ok()?
+        .into_string()
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())?;
+    let domains: Vec<String> = doc
+        .get("skinDomains")
+        .and_then(|d| d.as_array())
+        .map(|list| {
+            list.iter()
+                .filter_map(|d| d.as_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default();
+    // A leading dot means subdomains; the prefix allowlist cannot express that, so exact
+    // hosts are added. LittleSkin's metadata lists its host exactly.
+    crate::skins::add_texture_uris(
+        domains
+            .iter()
+            .filter(|d| !d.starts_with('.'))
+            .map(|d| format!("https://{d}/")),
+    );
+    let keys = doc
+        .get("signaturePublickey")
+        .and_then(|k| k.as_str())
+        .and_then(meta_public_key)
+        .into_iter()
+        .collect();
+    let meta = Arc::new(YggdrasilMeta { keys });
+    ygg_meta_map()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(root.to_owned(), meta.clone());
+    Some(meta)
+}
+
+/// The profile-property keys of the Yggdrasil service(s) known this run. Empty while no
+/// Yggdrasil metadata was fetched yet. Non-blocking: called on the render/tick path.
+pub fn yggdrasil_property_keys() -> Vec<horizon_protocol::rsa::RsaPublicKey> {
+    ygg_meta_map()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .values()
+        .flat_map(|meta| meta.keys.iter().cloned())
+        .collect()
 }
 
 /// The JoinMinecraftServerRequest body; `selectedProfile` is the undashed UUID.
@@ -454,8 +622,13 @@ pub fn join_server(session: &AuthSession, server_hash: &str) -> Result<(), JoinE
 
 fn join_server_once(session: &AuthSession, server_hash: &str) -> Result<(), JoinError> {
     drop(WARMING.lock().unwrap_or_else(|e| e.into_inner()));
-    let doc = discovery()?;
-    let url = endpoint(&doc, "session", "join").ok_or(JoinError::Unavailable)?;
+    let url = match session.auth_server() {
+        Some(root) => format!("{root}/sessionserver/session/minecraft/join"),
+        None => {
+            let doc = discovery()?;
+            endpoint(&doc, "session", "join").ok_or(JoinError::Unavailable)?
+        }
+    };
     match agent()
         .post(&url)
         .set("Content-Type", "application/json; charset=utf-8")
@@ -578,6 +751,11 @@ pub fn parse_certificates(body: &str) -> Option<ChatKeyPair> {
 /// UserApiService.getKeyPair: the certificates endpoint, POSTed with the
 /// access token.
 pub fn fetch_chat_keys(session: &AuthSession) -> Result<ChatKeyPair, JoinError> {
+    if !session.is_microsoft() {
+        return Err(JoinError::Other(
+            "Yggdrasil accounts have no Mojang profile key pair".to_owned(),
+        ));
+    }
     let doc = discovery()?;
     let url = endpoint(&doc, "player", "getCertificates").ok_or(JoinError::Unavailable)?;
     let body = match agent()
@@ -626,6 +804,9 @@ pub fn prepare_chat_keys(now: bool) {
 
 /// Prepare keys for this player, independently of the other local accounts.
 pub fn prepare_chat_keys_for(session: Arc<AuthSession>, now: bool) {
+    if !session.is_microsoft() {
+        return;
+    }
     let uuid = session.uuid;
     let mut accounts = CHAT_KEYS.lock().unwrap();
     let keys = accounts.entry(uuid).or_default();
@@ -695,6 +876,47 @@ const MINECRAFT_PROFILE: &str = "https://api.minecraftservices.com/minecraft/pro
 /// Single-player and integrated servers often send no `textures` property, or
 /// one without the equipped cape; the client asks the profile endpoint once.
 pub fn own_textures(session: &AuthSession) -> Option<crate::skins::Textures> {
+    if let Some(root) = session.auth_server() {
+        let meta = yggdrasil_meta(root)?;
+        let url = format!(
+            "{root}/sessionserver/session/minecraft/profile/{:032x}",
+            session.uuid
+        );
+        let response = agent().get(&url).call().ok()?;
+        if response.status() != 200 {
+            return None;
+        }
+        let body = response.into_string().ok()?;
+        let profile: serde_json::Value = serde_json::from_str(&body).ok()?;
+        let property = profile
+            .get("properties")
+            .and_then(|p| p.as_array())?
+            .iter()
+            .find(|p| p.get("name").and_then(|n| n.as_str()) == Some("textures"))?;
+        let value = property.get("value")?.as_str()?;
+        let signature = property
+            .get("signature")
+            .and_then(|s| s.as_str())
+            .and_then(|s| crate::skins::base64_decode(s))
+            .and_then(|sig| {
+                meta.keys
+                    .iter()
+                    .any(|key| {
+                        key.verify(
+                            horizon_protocol::rsa::SignatureHash::Sha1,
+                            value.as_bytes(),
+                            &sig,
+                        )
+                    })
+                    .then_some(crate::skins::Signature::Signed)
+            })
+            .unwrap_or(crate::skins::Signature::Unsigned);
+        return Some(crate::skins::unpack(
+            value,
+            signature,
+            crate::skins::texture_uris(),
+        ));
+    }
     let response = agent()
         .get(MINECRAFT_PROFILE)
         .set("Authorization", &format!("Bearer {}", session.access_token))
@@ -740,6 +962,30 @@ pub fn has_joined(
     server_hash: &str,
     ip: Option<std::net::IpAddr>,
 ) -> Result<Option<JoinedProfile>, JoinError> {
+    // A LAN host verifies its guests with the same account service it is signed in to. A
+    // Yggdrasil service has no ip parameter; the Yggdrasil specification asks only for the name
+    // and the server hash.
+    if let Some(root) = current().and_then(|session| session.auth_server().map(str::to_owned)) {
+        let url = format!("{root}/sessionserver/session/minecraft/hasJoined");
+        let query = format!(
+            "username={}&serverId={}",
+            url_encode(name),
+            url_encode(server_hash)
+        );
+        let body = match agent().get(&format!("{url}?{query}")).call() {
+            Ok(response) => response.into_string().unwrap_or_default(),
+            Err(ureq::Error::Status(status, response)) => {
+                let error =
+                    JoinError::from_response(status, &response.into_string().unwrap_or_default());
+                return match error {
+                    JoinError::Unavailable => Err(error),
+                    _ => Ok(None),
+                };
+            }
+            Err(ureq::Error::Transport(_)) => return Err(JoinError::Unavailable),
+        };
+        return Ok(parse_joined(&body));
+    }
     let doc = discovery()?;
     let url = endpoint(&doc, "session", "verify").ok_or(JoinError::Unavailable)?;
     let mut query = format!(
@@ -942,6 +1188,46 @@ mod tests {
             assert!(!path.exists());
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn session_files_accept_yggdrasil_sessions() {
+        let ygg = AuthSession::parse(
+            r#"{"name":"Alex","uuid":"069a79f444e94726a5befca90e38aaf5","access_token":"token","user_type":"yggdrasil","auth_server":"https://littleskin.cn/api/yggdrasil/"}"#,
+        )
+        .unwrap();
+        assert!(!ygg.is_microsoft());
+        assert_eq!(
+            ygg.auth_server(),
+            Some("https://littleskin.cn/api/yggdrasil")
+        );
+        assert!(AuthSession::parse(
+            r#"{"name":"Alex","uuid":"069a79f444e94726a5befca90e38aaf5","access_token":"token","user_type":"yggdrasil"}"#
+        )
+        .is_err());
+        assert!(AuthSession::parse(
+            r#"{"name":"Alex","uuid":"069a79f444e94726a5befca90e38aaf5","access_token":"token","user_type":"yggdrasil","auth_server":"http://example.org/api"}"#
+        )
+        .is_err());
+        let ms = AuthSession::parse(
+            r#"{"name":"Notch","uuid":"069a79f444e94726a5befca90e38aaf5","access_token":"token"}"#,
+        )
+        .unwrap();
+        assert!(ms.is_microsoft());
+        assert_eq!(ms.auth_server(), None);
+    }
+
+    #[test]
+    fn yggdrasil_join_requests_use_their_own_root() {
+        let session = AuthSession::parse(
+            r#"{"name":"Alex","uuid":"069a79f444e94726a5befca90e38aaf5","access_token":"token","user_type":"yggdrasil","auth_server":"http://127.0.0.1:1/api/yggdrasil"}"#,
+        )
+        .unwrap();
+        let body: serde_json::Value =
+            serde_json::from_str(&join_request(&session, "hash")).unwrap();
+        assert_eq!(body["accessToken"], "token");
+        assert_eq!(body["selectedProfile"], "069a79f444e94726a5befca90e38aaf5");
+        assert_eq!(body["serverId"], "hash");
     }
 
     #[test]

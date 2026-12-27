@@ -237,6 +237,7 @@ impl Launcher {
                     .flex_col()
                     .child(group("Account", "user").mt_0())
                     .child(accounts)
+                    .child(self.glass_account_form(cx))
                     .child(
                         group("Updates", "reload").relative().child(
                             gpui::canvas(
@@ -847,6 +848,43 @@ impl Launcher {
             action,
             &t,
         ));
+        n += 1;
+        let actions = div()
+            .flex()
+            .gap(px(4.))
+            .child(
+                button("add-littleskin", "LittleSkin", Kind::Secondary, &t).on_click(
+                    cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.open_account_form(
+                            crate::glass_account::AccountFormMode::Yggdrasil,
+                            None,
+                            cx,
+                        );
+                    }),
+                ),
+            )
+            .child(
+                button("add-offline", "Offline", Kind::Secondary, &t).on_click(
+                    cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.open_account_form(
+                            crate::glass_account::AccountFormMode::Offline,
+                            None,
+                            cx,
+                        );
+                    }),
+                ),
+            );
+        rows = rows.child(index_row(
+            n,
+            tr("Other sign-in methods"),
+            Some(
+                div()
+                    .child(tr("Sign in with LittleSkin or add an offline account."))
+                    .into_any_element(),
+            ),
+            Some(actions.into_any_element()),
+            &t,
+        ));
         (rows, n)
     }
 
@@ -910,7 +948,7 @@ impl Launcher {
             } else {
                 refresh.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                     if needs_sign_in {
-                        this.re_sign_in(&refresh_id);
+                        this.re_sign_in(&refresh_id, cx);
                     } else {
                         this.refresh_account(refresh_id.clone());
                     }
@@ -933,13 +971,21 @@ impl Launcher {
                             account::session::Phase::SigningOut,
                         ));
                         let result = Accounts::sign_out(account::store(), &uuid)
-                            .map(|accounts| accounts.has_owner(account::store()));
+                            .map(|accounts| accounts.can_play(account::store()));
                         let _ = tx.send(Msg::AccountRemoved(uuid, generation, result));
                     });
                     cx.notify();
                 }))
             });
             n += 1;
+            let account_label = match (a.provider, plays) {
+                (account::Provider::Microsoft, true) => "Microsoft account · plays",
+                (account::Provider::Microsoft, false) => "Microsoft account",
+                (account::Provider::Yggdrasil, true) => "LittleSkin account · plays",
+                (account::Provider::Yggdrasil, false) => "LittleSkin account",
+                (account::Provider::Offline, true) => "Offline account · plays",
+                (account::Provider::Offline, false) => "Offline account",
+            };
             rows = rows.child(account_row(
                 Some(
                     self.profile_heads
@@ -948,11 +994,7 @@ impl Launcher {
                 a.name.clone(),
                 Some(
                     div()
-                        .child(tr(if plays {
-                            "Microsoft account · plays"
-                        } else {
-                            "Microsoft account"
-                        }))
+                        .child(tr(account_label))
                         .child(account_status_line(status, progress, &t))
                         .when(!busy, |row| {
                             row.when_some(status.filter(|s| s.message != s.label()), |row, s| {
@@ -1126,7 +1168,7 @@ impl Launcher {
             let mut actions = div().flex().gap(px(4.)).child(sign_in.on_click(cx.listener(
                 move |this, _: &ClickEvent, _, cx| {
                     if let Some(uuid) = &target {
-                        this.re_sign_in(uuid);
+                        this.re_sign_in(uuid, cx);
                     } else {
                         this.start_sign_in();
                     }

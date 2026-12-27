@@ -28,7 +28,11 @@ pub(super) fn account_menu_rows(
                 subtitle: if needs_sign_in {
                     tr("Sign in again")
                 } else {
-                    tr("Microsoft")
+                    match a.provider {
+                        account::Provider::Microsoft => tr("Microsoft"),
+                        account::Provider::Offline => tr("Offline"),
+                        account::Provider::Yggdrasil => tr("LittleSkin"),
+                    }
                 },
                 needs_sign_in,
             }
@@ -48,7 +52,14 @@ impl Launcher {
     /// The chip's two lines: the name that plays, and how.
     pub(super) fn who_plays(&self) -> (String, &'static str) {
         match self.accounts.selected() {
-            Some(a) => (a.name.clone(), tr("Microsoft account")),
+            Some(a) => (
+                a.name.clone(),
+                match a.provider {
+                    account::Provider::Microsoft => tr("Microsoft account"),
+                    account::Provider::Offline => tr("Offline account"),
+                    account::Provider::Yggdrasil => tr("LittleSkin account"),
+                },
+            ),
             None => (String::new(), tr("Sign in with Microsoft")),
         }
     }
@@ -170,6 +181,9 @@ mod tests {
             name: name.into(),
             skin: None,
             cape: None,
+            provider: Default::default(),
+            auth_server: None,
+            skin_domains: Vec::new(),
         }
     }
 

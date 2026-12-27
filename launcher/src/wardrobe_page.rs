@@ -847,6 +847,9 @@ impl Launcher {
             name: "Preview".into(),
             skin: None,
             cape: None,
+            provider: Default::default(),
+            auth_server: None,
+            skin_domains: Vec::new(),
         };
         let mut saved = Saved {
             me: Some(Me {
