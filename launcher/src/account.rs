@@ -3266,7 +3266,7 @@ fn launch_inner(
         .filter(|a| a.provider != Provider::Microsoft)
     {
         if !fresh {
-            return launch_other(account, store);
+            return launch_other(account, store, accounts);
         }
         // Asking for a Mojang download: only a Microsoft owner authorizes it; the selected
         // offline or Yggdrasil account does not play a part here.
@@ -3390,7 +3390,11 @@ fn launch_inner(
 }
 
 /// The pass for the selected offline or Yggdrasil account: no Microsoft ownership is needed.
-fn launch_other(account: &Account, store: &dyn SecretStore) -> Result<Launch, NoOwner> {
+fn launch_other(
+    account: &Account,
+    store: &dyn SecretStore,
+    accounts: &mut Accounts,
+) -> Result<Launch, NoOwner> {
     match account.provider {
         Provider::Offline => Ok(Launch {
             player: Some(account.clone()),
@@ -3408,6 +3412,7 @@ fn launch_other(account: &Account, store: &dyn SecretStore) -> Result<Launch, No
                 .find(&account.uuid)
                 .cloned()
                 .unwrap_or_else(|| account.clone());
+            accounts.update(latest.clone());
             match refreshed.status.state {
                 session::State::Ready | session::State::Retry => {
                     let secrets = read_yggdrasil(store, &latest).ok().flatten();

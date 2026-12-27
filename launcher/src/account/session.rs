@@ -85,7 +85,7 @@ impl Status {
         self
     }
 
-    fn failed(message: &str) -> Self {
+    pub(super) fn failed(message: &str) -> Self {
         Self {
             state: if message == DAMAGED_SIGN_IN {
                 State::SignInRequired
@@ -304,7 +304,7 @@ fn status_for_account_within(
     if account.provider == Provider::Offline {
         return Status::offline();
     }
-    let result = (|| {
+    let result = (|| -> Result<Status, String> {
         progress(Phase::Queued);
         let _operation = lock_within(store, within)?;
         progress(Phase::Keychain);

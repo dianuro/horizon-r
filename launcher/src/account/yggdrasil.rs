@@ -539,7 +539,7 @@ pub(super) fn finish_login(
 /// `POST /authserver/validate` (none when the service can't be reached). `Ok(None)` means the
 /// service answered, but not with a recognizable validation answer.
 fn validate(root: &str, secrets: &YggdrasilSecrets) -> Result<bool, String> {
-    let (status, v) = send(
+    let (status, _v) = send(
         request_to("POST", &format!("{root}/authserver/validate")),
         Some(Body::Json(json!({
             "accessToken": secrets.access_token,
