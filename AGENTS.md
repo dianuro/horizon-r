@@ -11,6 +11,7 @@ Crates, file map, `Game` layout, and server-thread details: [docs/architecture.m
 - **Claim before you start:** comment `/claim` on the issue (or open one, then claim); skip assigned or `in progress` issues; `/unclaim` when stopping (unlinked claims expire in 5 days). Free issues: `gh issue list --search 'is:open no:assignee -label:"in progress" -label:tracker -label:proposal -label:"not claimable" -linked:pr'`.
 - **Layers ([docs/layers.md](docs/layers.md)):** engine uses engine; platform uses engine + platform; Horizon uses platform + Horizon only, never engine (`tools/check_layers.py`). Put new Horizon code behind `horizon-extras` and built-in addresses in `horizon-addresses`.
 - **Everything players run is Rust.** Python/Java only for dev tools and harnesses in `tools/`.
+- **Compile only in GitHub Actions, never locally.** Do not run local Cargo compilation or test commands—including `cargo check`, `cargo build`, `cargo test`, `cargo clippy`, `cargo run`, `cargo bench`, `cargo install`, `tools/pr_ready.py`, or any other command that invokes `rustc`/Cargo to compile—whether for quick checks, tests, or release builds; use the cloud workflows in [Build and test](#build-and-test). If Actions is queued or unavailable, report it instead of falling back to a local build.
 - **Horizon-only features** follow [docs/design-system.md](docs/design-system.md) and stay off by default where they change the vanilla look.
 - **PRs:** keep under ~3000 LOC (docs, test files, translations, `#[cfg(test)]`, and unchanged moved lines excluded: [CONTRIBUTING.md](CONTRIBUTING.md#pull-requests)). Labels: `feature` (player-facing new), `skip-release` (no player change), none for fixes; never add `release-now` ([docs/release-flow.md](docs/release-flow.md)).
 - **No hardcoded user-facing strings:** use `tr("...")` / `trf("... {arg} ...", &[("arg", &val)])` from `crate::i18n` in `launcher/`, and `Text::tr` / `lang::get` in the game.
@@ -26,7 +27,7 @@ Crates, file map, `Game` layout, and server-thread details: [docs/architecture.m
 - **Look for what it breaks:** before opening a PR, check every caller, existing saves, and the write path if you changed a read.
 - **Check for duplicate work first:** inspect linked PRs, run `gh pr list --state open --search "<issue number, function or file name>"`, then `/claim`.
 - **Locate before reading:** use [docs/architecture.md](docs/architecture.md) and `python3 tools/port_ledger.py where Class.method`; read only changed functions and callers.
-- **Compile cheaply:** run `cargo check -p <crate>` while editing; run clippy, fmt, and tests once at the end via `tools/pr_ready.py`. Never run `cargo clippy -p horizon-client` or `cargo build -p horizon-client` after every edit; build the game only when running it.
+- **Build in the cloud:** compile through GitHub Actions only, including quick checks, tests, and release builds; never fall back to local Cargo/rustc builds. Pushing to `feature/build` triggers `rust-build`; see [Build and test](#build-and-test) for the workflow commands.
 - **Don't poll:** background long commands or wait once; never use `sleep` or `until grep` loops on builds, harnesses, or CI.
 - **Don't take the person's screen:** agent runs use `--offscreen` (no window, no pointer grab) or a `--control` window, which stays unfocused until they click it; a visible pointer-grabbing window (`--show`) only when they asked to look.
 - **Unrelated CI failures:** if `verify` fails in a test your change cannot reach, note it in the PR and move on.
@@ -48,29 +49,36 @@ Crates, file map, `Game` layout, and server-thread details: [docs/architecture.m
 
 ## Build and test
 
+**Agents compile only in GitHub Actions, never locally.** This includes quick checks, tests, and release builds: do not run `cargo check`, `cargo build`, `cargo run`, `cargo test`, `cargo clippy`, `cargo bench`, `cargo install`, `tools/pr_ready.py`, or any other command that invokes `rustc`/Cargo to compile. Do not fall back to a local build when Actions is queued, slow, or failing; report the run link and blocker instead.
+
+Build, test, and release through workflows:
+
 ```sh
-cargo check -p <crate>
-python3 tools/pr_ready.py                  # fmt, clippy -D warnings, touched crates' tests; paste block in PR
-python3 tools/ci/format_scan.py --fix      # format the game workspace, 4x faster than `cargo fmt --all`; for launcher/: cd launcher && cargo fmt
-python3 tools/pr_ready.py --harnesses      # also run affected harnesses
-cargo test -p horizon-client -p horizon-client-lib --lib --bins --tests   # skips examples; run --doc separately
-cargo test -p horizon-client-lib --lib mod_content::tests:: -- --ignored   # run when mod content/assets/blocks/items change
-cargo build --profile fast -p horizon-game # optimized quick-link build for play or lan_e2e
-python3 tools/parity.py --changed origin/main
-python3 tools/parity.py --changed-files paths.txt --list
-python3 tools/parity.py mob_ai sculk
-python3 tools/lan_e2e.py --check chest
-python3 tools/agent_control_e2e.py
-python3 tools/lang_coverage.py --summary
-python3 tools/lang_coverage.py --summary --show-keys
+# Linux release binaries. A push to feature/build triggers rust-build automatically.
+gh workflow run rust-build --ref <branch>      # manual; available once rust-build is on main
+gh run list --workflow rust-build.yml --branch <branch>
+gh run watch <run-id> --exit-status
+gh run download <run-id> -n horizon-linux-x86_64 -D dist/rust-build
+
+# Tests, lint, and Python checks.
+gh workflow run checks --ref <branch>
+gh run list --workflow checks --branch <branch>
+gh run view <run-id> --log-failed
+
+# Release decision and Nightly build/sign; follow docs/release-flow.md.
+gh workflow run release --ref main -f dry_run=true
+gh workflow run "nightly build" --ref main -f dry_run=true
+# Real runs use the same workflows with dry_run=false; only when the task asks for them.
 ```
 
-- Hosted try run: `gh workflow run checks --ref <branch>` (`-f windows=true` for Win x64: [docs/ci-runners.md](docs/ci-runners.md#try-runs)).
-- Harnesses/game require prepared `.local/` data ([docs/parity-workflow.md](docs/parity-workflow.md)); probes build to `.local/parity-target/` (`lab.cargo_target()`, never `target/`).
+- `rust-build` uploads only `horizon-client`, `horizon-ctl`, and `horizon-prepare` as artifact `horizon-linux-x86_64`; nothing under `target/` is uploaded.
+- `checks` runs fmt, clippy, Rust tests, and Python checks. Read failures from its logs; `tools/pr_ready.py` is a local compile command and is not for agents.
+- Allowed locally without compiling: formatting (`cargo fmt`, `python3 tools/ci/format_scan.py --fix`), searches, and Python tools that do not invoke Cargo/rustc to compile. `cargo metadata` and `cargo tree` are inspection commands and do not compile.
+- Real releases are decided and published only by the repository's release workflows (`release`, `nightly build`, `prebuilt-game`), never by an agent building or uploading locally. Only start a real release when the task explicitly asks for it.
+- Harnesses and game runs need prepared `.local/` data ([docs/parity-workflow.md](docs/parity-workflow.md)); use binaries downloaded from CI instead of locally rebuilt probes. Any harness that invokes Cargo/rustc to compile is a cloud workflow, not a local command.
 - Harness = `tools/test_<name>_parity.py` + `mods/horizon/src/test/java/dev/horizonlab/parity/Vanilla*Oracle.java` + `crates/<crate>/examples/<name>_{probe,fixture}.rs` (or game binary fixture env var).
-- Native mods: `horizon-launcher settings native-profile dev` (~6× faster mod rebuilds; use `performance` for play/releases: [docs/native-mods.md](docs/native-mods.md)).
 - Linux deps: `libasound2-dev libudev-dev`; `--no-default-features` drops audio, controllers, `discord`, `friends`, `heartbeat` (server build).
-- Drive the game ([docs/horizon-ctl-commands.md](docs/horizon-ctl-commands.md)): `target/fast/horizon-ctl --socket $PWD/ctl.sock launch --world W --creative --offscreen --wait --resources $PWD/.local/horizon-client/26.4.1`, then `horizon-ctl --socket … state|keys|turn|command|screenshot|quit`.
+- Drive the game ([docs/horizon-ctl-commands.md](docs/horizon-ctl-commands.md)) with downloaded binaries: `dist/rust-build/horizon-ctl --socket $PWD/ctl.sock launch --game "$PWD/dist/rust-build/horizon-client" --world W --creative --offscreen --wait --resources "$PWD/.local/horizon-client/26.4.1"`, then `dist/rust-build/horizon-ctl --socket … state|keys|turn|command|screenshot|quit`.
 
 ## Vanilla reference
 

@@ -1,0 +1,77 @@
+name: rust-build
+
+# Cloud Linux release builds. Push to feature/build (or dispatch this workflow
+# manually) to build the playable client and the two local helper programs.
+# Pull requests do not trigger this expensive build.
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - feature/build
+
+permissions:
+  contents: read
+
+# A newer push to the same branch supersedes an in-flight build.
+concurrency:
+  group: rust-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-linux:
+    name: Linux x86_64 release
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Read the repository's pinned Rust version
+        id: rust
+        run: echo "version=$(cat tools/ci/rust-version)" >> "$GITHUB_OUTPUT"
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: ${{ steps.rust.outputs.version }}
+
+      - name: Cache Cargo build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ". -> target"
+
+      # Required by the default audio and controllers features on Linux.
+      # Matches the dependencies used by the repository's existing Linux builds.
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libasound2-dev libudev-dev
+
+      - name: Build release binaries
+        run: |
+          cargo build --release --locked \
+            -p horizon-game --bin horizon-client \
+            -p horizon-ctl --bin horizon-ctl \
+            -p horizon-prepare --bin horizon-prepare
+
+      - name: Check binaries exist
+        run: |
+          for binary in horizon-client horizon-ctl horizon-prepare; do
+            test -x "target/release/${binary}" || {
+              echo "::error::target/release/${binary} is missing"
+              exit 1
+            }
+          done
+
+      # Only the three executables are uploaded; never target/ or target/release/deps.
+      - name: Upload release binaries
+        uses: actions/upload-artifact@v4
+        with:
+          name: horizon-linux-x86_64
+          path: |
+            target/release/horizon-client
+            target/release/horizon-ctl
+            target/release/horizon-prepare
+          if-no-files-found: error
+          retention-days: 14
