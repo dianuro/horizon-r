@@ -108,6 +108,18 @@ jobs:
         run: cargo test --locked
         working-directory: launcher
 
+      - name: Build the launcher executable
+        run: cargo build --locked --bin horizon-launcher
+        working-directory: launcher
+
+      - name: Upload the launcher executable
+        uses: actions/upload-artifact@v4
+        with:
+          name: horizon-launcher-linux-x86_64-debug
+          path: launcher/target/debug/horizon-launcher
+          if-no-files-found: error
+          retention-days: 14
+
   game-tests:
     name: Game tests (temporary)
     runs-on: ubuntu-latest
