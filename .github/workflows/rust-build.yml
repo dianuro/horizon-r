@@ -104,6 +104,39 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev libfontconfig-dev libvulkan-dev libasound2-dev libudev-dev patchelf
 
-      - name: Compile the launcher and its tests
-        run: cargo test --locked --no-run
+      - name: Run the launcher's tests
+        run: cargo test --locked
         working-directory: launcher
+
+  game-tests:
+    name: Game tests (temporary)
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Read the repository's pinned Rust version
+        id: rust
+        run: echo "version=$(cat tools/ci/rust-version)" >> "$GITHUB_OUTPUT"
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: ${{ steps.rust.outputs.version }}
+
+      - name: Cache Cargo build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ". -> target"
+
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libasound2-dev libudev-dev
+
+      - name: Compile and run the changed render and launch API tests
+        run: |
+          cargo test --locked -p horizon-client-render --lib auth
+          cargo test --locked -p horizon-client --lib launch_api
