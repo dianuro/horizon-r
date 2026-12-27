@@ -1,10 +1,10 @@
 # Microsoft account sign-in and online-mode play
 
 Horizon signs players in with their Microsoft account in the launcher and joins online-mode
-(authenticated) servers like vanilla 26.3 does. The launcher plays only with an account that owns
-Minecraft: Java Edition ([the owner gate](#the-owner-gate)), as that account, on LAN and
-offline-mode servers too. There are no offline names. This note is the design, the status of each
-part and what Ludovic has to register.
+(authenticated) servers like vanilla does. Microsoft accounts still need to own Minecraft: Java
+Edition to download Mojang's files; offline names and LittleSkin/Yggdrasil accounts are the other
+providers ([accounts.md](accounts.md)). This note describes Microsoft sign-in, its owner check
+and the game-side online-mode login.
 
 ## What Ludovic registers (needs his accounts)
 
@@ -80,11 +80,12 @@ Decided 2026-10-27 (Ludovic, after a modder's suggestion): like other launchers,
 launcher starts the game only while an account in it owns Java Edition. Offline play stays
 possible; the launcher just doesn't offer it on its own.
 
-- **Play needs an owner.** Every Play (Home, instances and packs, `horizon-launcher play`,
-  `modpack play`, the MCP's `play`) asks `account::launch` first. It asks the Minecraft services
-  again for each account, the selected one first, until one owns the game: the token renewal
-  (below) if due, then entitlements and profile. Without an owner the game doesn't start and Play
-  says "Sign in with a Microsoft account that owns Minecraft: Java Edition to play", with Sign in.
+- **Microsoft Play needs an owner; downloads always do.** A Microsoft account can play only when
+  it owns Minecraft: Java Edition (asked through the Minecraft services again, the token renewal
+  first if due, then entitlements and profile). Offline and LittleSkin/Yggdrasil accounts may play
+  an already prepared copy without a Microsoft owner. Downloading Mojang's files still requires a
+  Microsoft account that owns the game. Without a playable account Play says which provider needs
+  attention, with its sign-in action.
 - **The window says it once.** A player without an owner (one who played offline until now) sees
   the gate's screen once when the launcher opens: why Horizon needs the account ("like other
   launchers"), and Sign in, which shows
@@ -96,13 +97,12 @@ possible; the launcher just doesn't offer it on its own.
   `secret-tool` or Keychain Access. With no network (or a sign-in that can't be renewed) the
   last answer stands: being offline never blocks a player who passed before, and the game starts
   without a session, offline. An answer of "doesn't own" (or no profile) blocks at once.
-- **The account that plays owns the game.** The game plays as the selected account (else the
-  first), which must own the game itself: another account's ownership doesn't let it play
-  (`account::launch_for_game`). The project decided on 2026-11-09 that Horizon plays only with a
-  Microsoft account that owns Minecraft: Java Edition: the offline names, their skins and capes,
-  and 0.2.58's hidden developer option are gone. Files from older launchers still load; the next
-  save drops them (`offline`, `offline_selected`, `looks` and `skins/` in accounts.json's folder,
-  `dev_offline` in settings.json).
+- **The selected account plays.** A Microsoft account must own the game itself: another
+  account's ownership doesn't let it play (`account::launch_for_game`). Offline accounts need no
+  sign-in; LittleSkin/Yggdrasil accounts need a valid token. The 2026-11-09 Microsoft-only rule
+  was superseded by the account-provider change: offline names and LittleSkin accounts are offered
+  again. Files from older launchers still load; old offline fields (`offline`, `offline_selected`,
+  `looks` in accounts.json's folder, `dev_offline` in settings.json) remain ignored.
 - **Who isn't affected:** the game binary itself (`horizon-client`, `horizon-ctl launch`, the
   harnesses, CI), the dedicated server and `horizon-server`, the website. There is no bypass flag:
   the launcher's tests use accounts in a memory store (`MemoryStore`, and `HORIZON_NO_KEYCHAIN`
@@ -260,8 +260,10 @@ machine can read it in the process list. Horizon keeps it out of argv:
   the game with `--session-file PATH`. It writes the file last, just before the process starts:
   preparing a game (building its mods) can take longer than the file lasts.
 - The game reads the file at start and deletes it at once; the token lives only in the game's memory.
-  A file older than two minutes is refused (and deleted), so a stale file can't be replayed.
-- Without a session file the game is offline as today (`--name`, offline UUID).
+  A file older than two minutes is refused (and deleted), so a stale file can't be replayed. The
+  Yggdrasil form is described in [accounts.md](accounts.md).
+- Without a session file the game is offline (`--name`, offline UUID); the launcher passes that
+  for an offline account. A LittleSkin session uses `user_type: "yggdrasil"` and `auth_server`.
 - `HORIZON_SESSION_FILE` is the same as `--session-file` (development and harnesses).
 - `--session-stdin` takes the same JSON on standard input instead, so nothing touches the disk (for other
   launchers: [the Launch API](api/launch.md)).

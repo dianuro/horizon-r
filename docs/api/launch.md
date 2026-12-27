@@ -17,10 +17,12 @@ reference implementation. Proposed in horizon-rust/horizon#3545.
 
 The whole way, from picking a build to playing: [launch-guide.md](launch-guide.md). In short:
 
-1. Start Horizon only for a player signed in with a Microsoft account that owns Minecraft: Java Edition, and
-   hand over that account's session (`--session-stdin`, or `--session-file`), never on the command line. This
-   is the same owner gate `horizon-launcher` applies before every start. Horizon never downloads Mojang's
-   files; a launcher that does downloads them only for that owner.
+1. Start Horizon with the player's account: a Microsoft account that owns Minecraft: Java Edition, a
+   LittleSkin/Yggdrasil account, or an offline name. Hand a signed-in account's session over with
+   `--session-stdin` or `--session-file`, never on the command line; an offline name uses `--name` and no
+   session. Horizon never downloads Mojang's files; a launcher that does downloads them only for a Microsoft
+   account that owns the game. The launcher applies the owner gate only to those downloads; offline and
+   LittleSkin accounts may start a game that is already prepared.
 2. Ask the build what it takes: `horizon-client --launch-api` prints JSON with `launch_api` (the version),
    `options` and `content` (which mods, shader packs and packs it loads). Pass only options it lists: any other is
    refused with exit code 2.
@@ -40,14 +42,20 @@ option, the `--launch-api` reply and the exit codes.
 
 ### The session JSON
 
-The account the game joins online-mode servers with ([microsoft-account.md](../microsoft-account.md)):
+The account the game joins online-mode servers with ([microsoft-account.md](../microsoft-account.md),
+[accounts.md](../accounts.md)):
 
 ```json
 {"name": "Alex", "uuid": "069a79f444e94726a5befca90e38aaf5", "access_token": "…", "user_type": "msa", "xuid": "…"}
+{"name": "Alex", "uuid": "069a79f444e94726a5befca90e38aaf5", "access_token": "…", "user_type": "yggdrasil",
+ "auth_server": "https://littleskin.cn/api/yggdrasil"}
 ```
 
-- `name`, `uuid` (with or without dashes) and `access_token` are required; `user_type`, when present, is `msa`;
-  `xuid` is optional.
+- `name`, `uuid` (with or without dashes) and `access_token` are required.
+- `user_type` is `msa` (or absent, the older spelling) for a Microsoft account, with optional `xuid`; or
+  `yggdrasil` for a LittleSkin-compatible account, with the required `auth_server` API root. The game joins
+  Yggdrasil servers through that root and never sends the token to Mojang's services.
+- An offline account has no session file; start the game with `--name NAME` and it uses vanilla's offline UUID.
 - `--session-stdin`: write the JSON to the game's standard input and close it.
 - `--session-file PATH`: a file the game reads once and deletes at once. On Unix its mode must be 0600; a file
   older than two minutes is refused (and deleted).
@@ -120,6 +128,8 @@ test keeps the contract and the code together.
 
 ## Changelog
 
+- 0.1.2: the session JSON accepts `user_type: "yggdrasil"` and `auth_server`; the `--launch-api` reply lists
+  `session.user_types` (`msa`, `yggdrasil`).
 - 0.1.1: `horizon-client` advertises `--developer-single-player` and the
   `developer_single_player` capability for unsigned developer launches; the shared preparer
   version moves with the game's Launch API.

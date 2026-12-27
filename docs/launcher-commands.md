@@ -194,11 +194,17 @@ MCP: `account_list`.
 
 ## `horizon-launcher account sign-in`
 
-Sign in with a Microsoft account in your browser (device code). Play needs one that owns Minecraft: Java Edition.
+Sign in with a Microsoft account in your browser (device code), or add an offline or LittleSkin account.
 
     horizon-launcher account sign-in
 
-- `--for`: Sign this account (name or UUID) in again: another Microsoft account is refused and who plays stays the same
+- `--for`: Sign this account (name or UUID) in again: another account is refused and who plays stays the same
+- `--offline`: Add an offline account with this name (default: Microsoft sign-in)
+- `--yggdrasil`: Sign in with a LittleSkin or other Yggdrasil account
+- `--server`: The Yggdrasil API root (default: LittleSkin)
+- `--username`: LittleSkin account: an email or a character name
+- `--profile`: The character's UUID, when the LittleSkin account has more than one
+- `--password-stdin`: Read the password from standard input instead of a hidden terminal prompt
 
 MCP: `account_sign_in`.
 
