@@ -4778,10 +4778,8 @@ fn yggdrasil_secrets_are_hidden_and_tied_to_their_server() {
 
 #[test]
 fn yggdrasil_session_files_carry_the_api_root_not_the_client_token() {
-    let dir = std::env::temp_dir().join(format!(
-        "horizon-yggdrasil-session-{}",
-        std::process::id()
-    ));
+    let dir =
+        std::env::temp_dir().join(format!("horizon-yggdrasil-session-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let account = Account {
         uuid: "abcdef0123456789abcdef0123456789".into(),

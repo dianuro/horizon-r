@@ -853,26 +853,26 @@ impl Launcher {
             .flex()
             .gap(px(4.))
             .child(
-                button("add-littleskin", "LittleSkin", Kind::Secondary, &t).on_click(
-                    cx.listener(|this, _: &ClickEvent, _, cx| {
+                button("add-littleskin", "LittleSkin", Kind::Secondary, &t).on_click(cx.listener(
+                    |this, _: &ClickEvent, _, cx| {
                         this.open_account_form(
                             crate::glass_account::AccountFormMode::Yggdrasil,
                             None,
                             cx,
                         );
-                    }),
-                ),
+                    },
+                )),
             )
             .child(
-                button("add-offline", "Offline", Kind::Secondary, &t).on_click(
-                    cx.listener(|this, _: &ClickEvent, _, cx| {
+                button("add-offline", "Offline", Kind::Secondary, &t).on_click(cx.listener(
+                    |this, _: &ClickEvent, _, cx| {
                         this.open_account_form(
                             crate::glass_account::AccountFormMode::Offline,
                             None,
                             cx,
                         );
-                    }),
-                ),
+                    },
+                )),
             );
         rows = rows.child(index_row(
             n,

@@ -282,8 +282,7 @@ impl Session {
                     SignInState::Done(Err(e)) => json!({ "state": "failed", "error": e }),
                 });
                 let store = account::store();
-                let statuses =
-                    account::session::statuses_for_accounts(store, &accounts.accounts);
+                let statuses = account::session::statuses_for_accounts(store, &accounts.accounts);
                 let can_play = accounts.can_play(store);
                 Ok(serde_json::to_string_pretty(&json!({
                     "accounts": accounts.accounts.iter().zip(statuses).map(|(a, status)| json!({

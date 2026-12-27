@@ -228,11 +228,15 @@ fn profile_face_with(
     use sha1::{Digest, Sha1};
     // An account saved without its skin (signed in before skins were kept, or its profile
     // answered without one) asks Mojang's session server, which needs no token.
-    let url = account.skin.as_ref().map(|(url, _)| url.clone()).or_else(|| {
-        (account.provider == crate::account::Provider::Microsoft)
-            .then(|| session_skin(&account.uuid, cache, fetch))
-            .flatten()
-    });
+    let url = account
+        .skin
+        .as_ref()
+        .map(|(url, _)| url.clone())
+        .or_else(|| {
+            (account.provider == crate::account::Provider::Microsoft)
+                .then(|| session_skin(&account.uuid, cache, fetch))
+                .flatten()
+        });
     if let Some(url) = &url {
         // Public Minecraft texture URLs only, fetched over https whatever scheme the session
         // server answered with; Yggdrasil URLs must be HTTPS on the API root's skin domains.

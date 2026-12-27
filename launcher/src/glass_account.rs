@@ -169,10 +169,7 @@ impl Launcher {
             AccountFormMode::Offline => {
                 let name = self.account_form.offline_name.text().trim().to_owned();
                 let mut accounts = Accounts::load();
-                match accounts
-                    .add_offline(&name)
-                    .and_then(|_| accounts.save())
-                {
+                match accounts.add_offline(&name).and_then(|_| accounts.save()) {
                     Ok(()) => {
                         self.accounts = accounts;
                         self.account_form.open = false;
@@ -193,11 +190,13 @@ impl Launcher {
                 let username = self.account_form.username.text().trim().to_owned();
                 let password = self.account_form.password.text().to_owned();
                 if username.is_empty() {
-                    self.account_form.error = Some(tr("Enter your LittleSkin account.").to_string());
+                    self.account_form.error =
+                        Some(tr("Enter your LittleSkin account.").to_string());
                     return;
                 }
                 if password.is_empty() {
-                    self.account_form.error = Some(tr("Enter your LittleSkin password.").to_string());
+                    self.account_form.error =
+                        Some(tr("Enter your LittleSkin password.").to_string());
                     return;
                 }
                 self.account_form.busy = true;
@@ -206,7 +205,8 @@ impl Launcher {
                 let target = self.account_form.target.clone();
                 let tx = self.tx.clone();
                 std::thread::spawn(move || {
-                    let result = account::start_yggdrasil_sign_in(&server, &username, &password, &|_| {});
+                    let result =
+                        account::start_yggdrasil_sign_in(&server, &username, &password, &|_| {});
                     let _ = tx.send(Msg::YggdrasilLogin(result, target));
                 });
             }
@@ -297,7 +297,7 @@ impl Launcher {
     fn account_form_field(
         &self,
         field: AccountField,
-        placeholder: &str,
+        placeholder: &'static str,
         mask: bool,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
@@ -417,9 +417,9 @@ impl Launcher {
                         )),
                 );
             if !self.account_form.profiles.is_empty() {
-                body = body.child(ui::text(12., FontWeight::NORMAL, 0.55).child(tr(
-                    "Choose a character:",
-                )));
+                body = body.child(
+                    ui::text(12., FontWeight::NORMAL, 0.55).child(tr("Choose a character:")),
+                );
                 for (id, name) in self.account_form.profiles.clone() {
                     let id = id.clone();
                     body = body.child(
@@ -429,9 +429,11 @@ impl Launcher {
                             Kind::Secondary,
                             &t,
                         )
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            this.choose_yggdrasil_profile(id.clone(), cx);
-                        })),
+                        .on_click(cx.listener(
+                            move |this, _: &ClickEvent, _, cx| {
+                                this.choose_yggdrasil_profile(id.clone(), cx);
+                            },
+                        )),
                     );
                 }
             }
@@ -455,25 +457,22 @@ impl Launcher {
             body = body.child(div().text_color(t.danger).child(error.clone()));
         }
         if self.account_form.busy {
-            body = body.child(ui::text(13., FontWeight::NORMAL, 0.65).child(tr(
-                "Signing in…",
-            )));
+            body = body.child(ui::text(13., FontWeight::NORMAL, 0.65).child(tr("Signing in…")));
         }
         let submit = if ygg { "Sign in" } else { "Add account" };
         let mut actions = div().flex().gap(px(8.)).mt(px(6.));
         if !self.account_form.busy && self.account_form.pending.is_none() {
             actions = actions.child(
-                button("account-submit", submit, Kind::Primary, &t).on_click(
-                    cx.listener(move |this, _: &ClickEvent, _, cx| {
+                button("account-submit", submit, Kind::Primary, &t).on_click(cx.listener(
+                    move |this, _: &ClickEvent, _, cx| {
                         this.submit_account_form(cx);
-                    }),
-                ),
+                    },
+                )),
             );
         }
         actions = actions.child(
-            button("account-cancel", "Cancel", Kind::Ghost, &t).on_click(
-                cx.listener(|this, _: &ClickEvent, _, cx| this.close_account_form(cx)),
-            ),
+            button("account-cancel", "Cancel", Kind::Ghost, &t)
+                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.close_account_form(cx))),
         );
         body = body.child(actions);
         div()
@@ -492,19 +491,30 @@ impl Launcher {
         let buttons = div().flex().gap(px(8.));
         let buttons = buttons
             .child(
-                button("account-add-littleskin", "Sign in with LittleSkin", Kind::Secondary, &t)
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                        this.open_account_form(AccountFormMode::Yggdrasil, None, cx);
-                    })),
+                button(
+                    "account-add-littleskin",
+                    "Sign in with LittleSkin",
+                    Kind::Secondary,
+                    &t,
+                )
+                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                    this.open_account_form(AccountFormMode::Yggdrasil, None, cx);
+                })),
             )
             .child(
-                button("account-add-offline", "Add offline account", Kind::Secondary, &t)
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                        this.open_account_form(AccountFormMode::Offline, None, cx);
-                    })),
+                button(
+                    "account-add-offline",
+                    "Add offline account",
+                    Kind::Secondary,
+                    &t,
+                )
+                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                    this.open_account_form(AccountFormMode::Offline, None, cx);
+                })),
             );
         div().flex().flex_col().mt(px(16.)).child(buttons)
     }
+}
 
 impl Launcher {
     pub(super) fn glass_account(&mut self, cx: &mut Context<Self>) -> Div {
@@ -545,9 +555,10 @@ impl Launcher {
                     account::Provider::Microsoft => {
                         (Tone::Live, tr("Microsoft account · online servers too"))
                     }
-                    account::Provider::Offline => {
-                        (Tone::Off, tr("Offline account · local and offline-mode worlds"))
-                    }
+                    account::Provider::Offline => (
+                        Tone::Off,
+                        tr("Offline account · local and offline-mode worlds"),
+                    ),
                     account::Provider::Yggdrasil => {
                         (Tone::Live, tr("LittleSkin account · Yggdrasil servers"))
                     }

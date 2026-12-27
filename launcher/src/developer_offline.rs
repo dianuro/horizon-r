@@ -101,10 +101,12 @@ pub fn require_yggdrasil_session(tag: &str) -> Result<(), String> {
     let output = Command::new(&program)
         .arg("--launch-api")
         .output()
-        .map_err(|e| trf(
-            "Could not check whether this game supports LittleSkin sessions: {reason}",
-            &[("reason", &e.to_string())],
-        ))?;
+        .map_err(|e| {
+            trf(
+                "Could not check whether this game supports LittleSkin sessions: {reason}",
+                &[("reason", &e.to_string())],
+            )
+        })?;
     if !output.status.success() || !supports_yggdrasil_session(&output.stdout) {
         return Err(tr(
             "This installed game is too old for LittleSkin sessions. Prepare or update it again, then play.",
