@@ -203,7 +203,7 @@ Sign in with a Microsoft account in your browser (device code), or add an offlin
 - `--yggdrasil`: Sign in with a LittleSkin or other Yggdrasil account
 - `--server`: The Yggdrasil API root (default: LittleSkin)
 - `--username`: LittleSkin account: an email or a character name
-- `--profile`: The character's UUID, when the LittleSkin account has more than one
+- `--profile`: The character's UUID or name, when the LittleSkin account has more than one
 - `--password-stdin`: Read the password from standard input instead of a hidden terminal prompt
 
 MCP: `account_sign_in`.

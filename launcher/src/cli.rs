@@ -142,7 +142,7 @@ enum AccountCmd {
         /// LittleSkin account: an email or a character name
         #[arg(long, requires = "yggdrasil")]
         username: Option<String>,
-        /// The character's UUID, when the LittleSkin account has more than one
+        /// The character's UUID or name, when the LittleSkin account has more than one
         #[arg(long, requires = "yggdrasil")]
         profile: Option<String>,
         /// Read the password from standard input instead of a hidden terminal prompt

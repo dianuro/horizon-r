@@ -299,7 +299,7 @@ pub(super) fn login(
     })
 }
 
-/// Refresh the token pair; `selected` selects another profile.
+/// Refresh the token pair; `selected` binds the token to one of the account's profiles.
 enum RefreshResult {
     Renewed(Tokens, Option<ProfileInfo>),
     Invalid,
@@ -310,7 +310,7 @@ fn refresh(
     root: &str,
     access_token: &str,
     client_token: &str,
-    selected: Option<&str>,
+    selected: Option<&ProfileInfo>,
     progress: &dyn Fn(session::Phase),
 ) -> RefreshResult {
     progress(session::Phase::Yggdrasil);
@@ -318,8 +318,8 @@ fn refresh(
         "accessToken": access_token,
         "clientToken": client_token,
     });
-    if let Some(id) = selected {
-        body["selectedProfile"] = json!(id);
+    if let Some(profile) = selected {
+        body["selectedProfile"] = json!({ "id": profile.id, "name": profile.name });
     }
     let (status, v) = match send(
         request_to("POST", &format!("{root}/authserver/refresh")),
@@ -350,32 +350,40 @@ fn refresh(
 
 const REFRESH_INVALID: &str = "The LittleSkin sign-in expired. Sign in again.";
 
-/// Change the selected profile with a refresh request.
+/// Pick one of the account's characters, binding the token to it with a refresh request when
+/// the service did not already select it. The `selectedProfile` is an object (`id` and `name`)
+/// as the Yggdrasil specification (and LittleSkin) requires; a bare UUID gets a 403.
 fn select_profile(
     login: &mut Login,
-    id: &str,
+    wanted: &str,
     progress: &dyn Fn(session::Phase),
-) -> Result<(), String> {
-    let wanted = login
+) -> Result<ProfileInfo, String> {
+    let text = wanted.trim();
+    let id = text.replace('-', "").to_ascii_lowercase();
+    let profile = login
         .profiles
         .iter()
-        .find(|p| p.id == id)
+        .find(|p| p.id == id || p.name.eq_ignore_ascii_case(text))
         .cloned()
         .ok_or_else(|| "That LittleSkin character is not on this account.".to_string())?;
-    let (tokens, selected) = match refresh(
+    if login.selected.as_ref().is_some_and(|p| p.id == profile.id) {
+        return Ok(profile);
+    }
+    match refresh(
         &login.server.root,
         &login.tokens.access_token,
         &login.tokens.client_token,
-        Some(id),
+        Some(&profile),
         progress,
     ) {
-        RefreshResult::Renewed(tokens, selected) => (tokens, selected),
-        RefreshResult::Invalid => return Err(REFRESH_INVALID.into()),
-        RefreshResult::Unavailable(e) => return Err(e),
-    };
-    login.tokens = tokens;
-    login.selected = selected.or(Some(wanted));
-    Ok(())
+        RefreshResult::Renewed(tokens, selected) => {
+            login.tokens = tokens;
+            login.selected = selected.or(Some(profile.clone()));
+            Ok(profile)
+        }
+        RefreshResult::Invalid => Err(REFRESH_INVALID.into()),
+        RefreshResult::Unavailable(e) => Err(e),
+    }
 }
 
 /// Parse the own profile's `textures` property, accepting only the API root's skin domains.
@@ -473,14 +481,7 @@ pub(super) fn finish_login(
             .or_else(|| (login.profiles.len() == 1).then(|| login.profiles[0].id.clone())),
     }
     .ok_or_else(|| "Choose a LittleSkin character.".to_string())?;
-    if login.selected.as_ref().is_none_or(|p| p.id != chosen) {
-        select_profile(&mut login, &chosen, progress)?;
-    }
-    let selected = login
-        .selected
-        .clone()
-        .or_else(|| login.profiles.iter().find(|p| p.id == chosen).cloned())
-        .ok_or_else(|| "Choose a LittleSkin character.".to_string())?;
+    let selected = select_profile(&mut login, &chosen, progress)?;
     if cancelled() {
         return Err("Sign-in cancelled.".into());
     }
