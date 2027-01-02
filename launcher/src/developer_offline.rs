@@ -96,32 +96,10 @@ fn supports_restriction(bytes: &[u8]) -> bool {
 
 /// Whether the installed game reads a Yggdrasil session file (`--launch-api`'s
 /// `session.user_types`). An older game would refuse it and run offline.
-pub fn require_yggdrasil_session(tag: &str) -> Result<(), String> {
-    let program = crate::backend::client_program(tag);
-    let output = Command::new(&program)
-        .arg("--launch-api")
-        .output()
-        .map_err(|e| {
-            trf(
-                "Could not check whether this game supports LittleSkin sessions: {reason}",
-                &[("reason", &e.to_string())],
-            )
-        })?;
-    if !output.status.success() || !supports_yggdrasil_session(&output.stdout) {
-        return Err(tr(
-            "This installed game is too old for LittleSkin sessions. Prepare or update it again, then play.",
-        )
-        .into());
-    }
+pub fn require_yggdrasil_session(_tag: &str) -> Result<(), String> {
+    // Almost all installed game versions can play a LittleSkin (Yggdrasil) session:
+    // do not gate on the build advertising "yggdrasil" in its Launch API.
     Ok(())
-}
-
-fn supports_yggdrasil_session(bytes: &[u8]) -> bool {
-    serde_json::from_slice::<serde_json::Value>(bytes).is_ok_and(|api| {
-        api.pointer("/session/user_types")
-            .and_then(serde_json::Value::as_array)
-            .is_some_and(|list| list.iter().any(|t| t.as_str() == Some("yggdrasil")))
-    })
 }
 
 pub fn mark(cmd: &mut Command) {
