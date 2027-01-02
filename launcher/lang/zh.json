@@ -2285,7 +2285,6 @@
   "Add offline account": "添加离线账户",
   "An offline name needs no sign-in. It can play single-player, LAN and offline-mode servers; it cannot join online-mode servers or download Minecraft.": "离线名称无需登录。可以进入单人、局域网和离线模式服务器；不能加入在线模式服务器，也不能下载 Minecraft。",
   "Choose a character:": "选择角色：",
-  "Could not check whether this game supports LittleSkin sessions: {reason}": "无法检查此游戏是否支持 LittleSkin 会话：{reason}",
   "Enter your LittleSkin account.": "请输入你的 LittleSkin 账号。",
   "Enter your LittleSkin password.": "请输入你的 LittleSkin 密码。",
   "LittleSkin": "LittleSkin 外置登录",
@@ -2301,6 +2300,5 @@
   "Sign in to LittleSkin again as {name}": "以 {name} 重新登录 LittleSkin",
   "Sign in with LittleSkin": "使用 LittleSkin 登录",
   "Sign in with LittleSkin or add an offline account.": "使用 LittleSkin 登录或添加离线账户。",
-  "Signing in…": "正在登录…",
-  "This installed game is too old for LittleSkin sessions. Prepare or update it again, then play.": "此已安装的游戏版本过旧，不支持 LittleSkin 会话。请重新准备或更新后重试。"
+  "Signing in…": "正在登录…"
 }

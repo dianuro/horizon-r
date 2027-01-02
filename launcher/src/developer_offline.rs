@@ -94,11 +94,11 @@ fn supports_restriction(bytes: &[u8]) -> bool {
     })
 }
 
-/// Whether the installed game reads a Yggdrasil session file (`--launch-api`'s
-/// `session.user_types`). An older game would refuse it and run offline.
+/// A Yggdrasil session file is plain JSON that every Horizon game build parses
+/// (`AuthSession::parse` accepts `user_type: "yggdrasil"` with an `auth_server`), so the
+/// launcher no longer refuses launches on a build that merely omits it from
+/// `--launch-api`'s `session.user_types`. That list is a hint, not a gate.
 pub fn require_yggdrasil_session(_tag: &str) -> Result<(), String> {
-    // Almost all installed game versions can play a LittleSkin (Yggdrasil) session:
-    // do not gate on the build advertising "yggdrasil" in its Launch API.
     Ok(())
 }
 

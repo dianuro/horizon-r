@@ -2172,7 +2172,6 @@
   "Add offline account": "Add offline account",
   "An offline name needs no sign-in. It can play single-player, LAN and offline-mode servers; it cannot join online-mode servers or download Minecraft.": "An offline name needs no sign-in. It can play single-player, LAN and offline-mode servers; it cannot join online-mode servers or download Minecraft.",
   "Choose a character:": "Choose a character:",
-  "Could not check whether this game supports LittleSkin sessions: {reason}": "Could not check whether this game supports LittleSkin sessions: {reason}",
   "Enter your LittleSkin account.": "Enter your LittleSkin account.",
   "Enter your LittleSkin password.": "Enter your LittleSkin password.",
   "LittleSkin": "LittleSkin",
@@ -2188,6 +2187,5 @@
   "Sign in to LittleSkin again as {name}": "Sign in to LittleSkin again as {name}",
   "Sign in with LittleSkin": "Sign in with LittleSkin",
   "Sign in with LittleSkin or add an offline account.": "Sign in with LittleSkin or add an offline account.",
-  "Signing in…": "Signing in…",
-  "This installed game is too old for LittleSkin sessions. Prepare or update it again, then play.": "This installed game is too old for LittleSkin sessions. Prepare or update it again, then play."
+  "Signing in…": "Signing in…"
 }
